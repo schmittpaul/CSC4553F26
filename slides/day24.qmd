@@ -1,0 +1,281 @@
+---
+title: CSC 4553
+subtitle: Fall 2026 - Day 24
+format:
+  clean-revealjs:
+    self-contained: true
+    incremental: true
+    margin: 0.15
+---
+
+## Admin
+:::{.nonincremental}
+- Quiz / Lab, as usual
+:::
+
+# File system consistency {background-color="#40666e"}
+## Questions to consider
+:::{.nonincremental}
+- What can go wrong when a crash interrupts a multi-step file system operation like appending to a file?
+- How does `fsck` detect and repair file system inconsistencies, and what are its limitations?
+- How does journaling maintain consistency across crashes, and what ordering guarantees matter?
+- What is the difference between ordered and journal modes?
+:::
+
+## Consistency
+- Machines can crash / reboot unexpectedly.
+- Example: bitmap + inode + data block. Append operation results in three writes
+  - What outcomes are possible from a crash?
+
+## Consistency (cont'd)
+- One operation succeeds
+  - Just inode is updated
+    - Pointing to garbage
+    - Inconsistent with bitmap
+  - Just the bitmap is updated
+    - Inconsistent with inode
+    - If we do nothing, we have a space leak
+  - Just the data block is written (no inconsistency for FS, still bad)
+
+## Consistency (cont'd)
+- Two operations succeed
+  - Inode and data, not bitmap
+    - Inconsistent FS
+  - Bitmap and data, not inode
+    - Inconsistent and we have no idea who (inode) owns the data
+  - Bitmap + inode done, not data
+    - Big problem. FS is consistent, but data is garbage
+
+## Consistency (cont'd)
+- What should we do?
+ - Atomicity across multiple disk writes isn't guaranteed: a crash between writes leaves the FS in a partial state
+- We can allow things to fail, and try to recover from inconsistencies after the fact
+- We can use a journal
+
+## Consistency checking
+- `fsck`: file system consistency check. Uses up to six passes:
+  - Pass 1: scan superblock and all inodes
+    - for each inode, ensure metadata makes sense (valid permissions, sensible/valid block numbers)
+  - Pass 2 & 3: check directories
+    - Do `.` and `..` create a cycle-less namespace?
+    - Orphaned directories are placed in `lost+found`
+  - Pass 4: Check ref counts
+  - Pass 5: check bitmaps
+    - Do the in-use bitmaps match the current inode, block state?
+  - Pass 6: check sectors (optional)
+
+## Consistency checking (cont'd)
+- `fsck` is a powerful tool, but
+  - It requires the file system to be unmounted, which can lead to downtime
+  - This is a massive operation, can take hours... Should we really take this extreme approach for a potentially small issue?
+  - It doesn't fix all problems (bitmap and inode are consistent but point to garbage)
+  - Allows things to break then tries to repair
+- There has to be a better way to maintain consistency in the first place, which leads us to [journaling]{.alert}
+
+## Journaling
+- Like any hard systems problem, we'll steal ideas from others (in this case databases)
+- The idea is to write an operation's intent to a journal before performing the actual operation
+- If the system crashes, we can replay the journal to complete any operations that were in-flight
+- Journaling can be implemented in different ways:
+  - [Ordered mode]{.alert}: only journal metadata changes (e.g., inode updates, bitmap changes)
+  - [Journal mode]{.alert}: both metadata and data are written to the journal
+
+## Ext3 journaling
+- Transaction begin and end markers in the journal, plus actual data to be written
+- Naive order of operations:
+  - Write journal entry
+  - Write to disk
+- What happens if the system crashes in the middle of the journal write (say, Db is not written)?
+  - Could write garbage when replaying the transaction upon boot
+  - Now what?
+
+## Ext3 journaling (cont'd)
+- Ext3 uses ordered mode journaling, which means that only metadata changes are journaled, and data blocks are written directly to their final location on disk
+  - We have to be *careful* about the order of operations to maintain consistency
+- We need to break the transaction into multiple steps, and write them in a specific order to ensure consistency
+  - Write data blocks to their [final disk location]{.alert} (never to the journal)
+  - Write metadata blocks to the journal
+  - Write transaction end marker to journal (MUST be last, known as a transaction [commit]{.alert})
+  - Write (checkpoint) metadata blocks to their final disk location
+- The key invariant: data is on disk *before* the journal commit that makes the new metadata visible
+
+<!-- ## Another example: Log-structure File System
+- Assumption: memory keeps growing, so writes are most important since reads will be done from memory
+- Data are written to circular log, never overwriting data
+- Metadata and data are not in fixed positions
+- FS is occasionally checkpointed
+- Side bonus: implicit versioning... easy to look back to older version of files
+
+## Log-structure File System (cont'd)
+- Pros?
+  - Fast writes, since we just append to the log
+  - Crash recovery reads the checkpoint region to restore a consistent inode map, then scans forward in the log for any newer inode map segments written after the checkpoint
+- Cons?
+  - Reads can be slow, since data may be scattered across the log
+  - Space management can be complex, we need garbage collection to reclaim space from deleted files and old versions
+  - Not widely used in practice, but the ideas have influenced modern file systems like `ZFS` and `Btrfs`, which use copy-on-write techniques to achieve similar benefits -->
+
+<!-- ## Copy-on-write file systems
+- Traditional write:
+  - `[read block] → [modify in memory] → [write back to same disk block]`
+- Copy-on-write (COW) write:
+  - `[read block] → [modify in memory] → [write to new disk block] → [update metadata to point to new block]`
+- Pros?
+  - Crash consistency: since we never overwrite existing data, we can always recover to a consistent state
+  - Snapshots and versioning: we can easily create snapshots by just keeping references to old blocks -->
+
+# Recovering a damaged file system {background-color="#40666e"}
+## Questions to consider
+:::{.nonincremental}
+- If the superblock is destroyed, how does anything else on the disk get found?
+- Where does ext2 keep backup copies of the superblock, and why not in every group?
+- When a file is deleted, what is actually erased, and what is still on disk?
+- When two pieces of metadata disagree, which one do you trust?
+:::
+
+## When journaling isn't enough
+- Journaling protects against a crash *in the middle of an update*
+- It does not protect against:
+  - A bad sector, or a bug, that overwrites metadata
+  - A user who runs `rm` on the wrong file
+  - Damage to the structures the journal itself depends on
+- The [superblock]{.alert} is the worst case: it records the block size, blocks per group, and inodes per group
+  - Without those numbers you can't find a single inode, bitmap, or directory
+  - One bad 1 KB region and the whole disk is unreadable
+
+## Backup superblocks
+- ext2/3/4 divide the disk into [block groups]{.alert}, each with its own bitmaps, inodes, and data blocks
+- ext2/3/4 keep [copies of the superblock]{.alert} (and group descriptors) in other block groups
+- The primary always sits at [byte offset 1024]{.alert}, no matter the block size
+- A copy in group `g` sits at the start of that group:
+  - `block = s_first_data_block + g × s_blocks_per_group`
+  - `s_first_data_block` is 1 for 1 KB blocks, 0 for larger blocks
+- How do you know it's a superblock? Check the magic number: `0xEF53` at offset 56
+
+## Which groups get a backup?
+- Originally: [every]{.alert} group. Large disks have thousands of groups, which wastes space and slows `mkfs`
+- `sparse_super` (the default for decades): only groups [0, 1, and powers of 3, 5, and 7]{.alert}
+  - 0, 1, 3, 5, 7, 9, 25, 27, 49, 81, 125, 243, 343, ...
+- Still plenty of copies, spread across the disk, so one localized failure can't take them all
+
+## Activity: find the backups
+:::{.nonincremental}
+- A file system has **1 KB blocks**, **8192 blocks per group**, and **10 groups**, with `sparse_super`
+  - Which groups hold a superblock copy?
+  - At which block number does each copy start?
+- What would change with 4 KB blocks and 32768 blocks per group?
+:::
+
+## Activity: find the backups (cont'd)
+:::{.nonincremental}
+- Groups 0, 1, 3, 5, 7, 9
+- With 1 KB blocks, `s_first_data_block = 1`:
+  - Primary: block 1 (byte 1024)
+  - Backups: 8193, 24577, 40961, 57345, 73729
+- With 4 KB blocks, `s_first_data_block = 0`:
+  - Primary is still at byte 1024, which is inside block 0
+  - Backups: 32768, 98304, 163840, ...
+:::
+
+## Finding backups with the tools
+- `mke2fs -n` runs a dry run and prints where the backups *would* be. It must use the same options as the original `mkfs`
+- `dumpe2fs` reads them straight from the disk if it can read the primary:
+```bash
+$ dumpe2fs disk.img | grep -i superblock
+  Primary superblock at 1, Group descriptors at 2-2
+  Backup superblock at 8193, Group descriptors at 8194-8194
+  ...
+```
+- `e2fsck` and `debugfs` can be told to use a backup:
+```bash
+$ e2fsck -b 8193 -B 1024 disk.img
+$ debugfs -s 8193 -b 1024 disk.img
+```
+
+## Backups are stale
+- Copies are written by `mkfs`, and later by tools like `e2fsck`, `tune2fs`, and `resize2fs`
+- They are [not]{.alert} updated on every write, which would multiply the cost of every allocation
+- So, a backup's free-block and free-inode counts are out of date
+  - The fields you need to *find* things (block size, blocks per group, inodes per group) never change
+  - The counts can be recomputed from the bitmaps, which is exactly what `fsck` does
+- After recovering from a backup, `e2fsck` rewrites the primary from it
+
+## Deleted is not erased
+- What `rm` does on ext2:
+  - Removes the directory entry
+  - Clears the inode's bit in the inode bitmap, and sets its deletion time
+  - Clears the data blocks' bits in the block bitmap
+- What it [doesn't]{.alert} do: zero the inode's block pointers, or touch the data blocks
+- Until something reuses those blocks, the contents are still there
+- The [filename]{.alert} is gone for good: it lived in the directory entry, not the inode
+
+## `debugfs`: a file system debugger
+| Command | What it does |
+|---|---|
+| `stats` | Print the superblock and group descriptors |
+| `ls -l <dir>` / `ls -d <dir>` | List a directory; `-d` also shows deleted entries |
+| `stat <12>` | Print inode 12: size, mode, times, block pointers |
+| `blocks <12>` | List the data blocks inode 12 uses |
+| `icheck <blk>` / `ncheck <ino>` | Block → owning inode, and inode → pathname |
+| `testi <12>` / `testb <blk>` | Is this inode/block marked in use in its bitmap? |
+| `lsdel` | List deleted inodes that still have blocks (ext2) |
+| `dump <12> out.bin` | Copy inode 12's contents out to a file |
+
+- `<12>` means "inode 12" rather than a pathname. Open read-only with `-c` when the image is damaged
+
+## A recovery session
+```bash
+$ debugfs -c disk.img
+debugfs:  lsdel
+ Inode  Owner  Mode    Size      Blocks   Time deleted
+    14   1000 100644  48213    48/   48  Tue Nov 17 10:02:11 2026
+debugfs:  stat <14>          # sanity-check size and block pointers
+debugfs:  dump <14> recovered
+$ file recovered
+recovered: PNG image data, 640 x 480, 8-bit/color RGBA, non-interlaced
+$ mv recovered recovered.png
+```
+- No name, no extension: identify it by its [magic number]{.alert}, the fixed signature at the start of most file formats
+
+## Why this is harder on ext3/ext4
+- On delete, ext3 [zeroes the inode's block pointers]{.alert}, and ext4 clears its extent tree
+  - The data is still on disk, but nothing says where it is
+- Recovery tools fall back on:
+  - Old copies of the inode still in the [journal]{.alert} (`extundelete`)
+  - [Carving]{.alert}: scan raw blocks for magic numbers, with no file system metadata at all (`photorec`)
+- Takeaway: the moment you notice a deletion, [stop writing to that disk]{.alert}. Every write may reuse a block you need
+
+## Activity: who do you trust?
+:::{.nonincremental}
+- A file has a valid directory entry and a valid inode with sensible block pointers
+- But its bit in the [inode bitmap]{.alert} says the inode is free
+  - Which piece of metadata is most likely wrong? Why?
+  - What happens if you trust the bitmap and do nothing?
+  - What does `fsck` Pass 5 do here?
+- A data block is claimed by two different inodes. Now what?
+:::
+
+::: {.notes}
+**Which is most likely wrong?** The bitmap.
+
+- The directory entry and the inode are two separate pieces of evidence, and they agree: the entry names the inode, and the inode looks live (sensible mode, link count ≥ 1, no deletion time, valid block pointers).
+- The bitmap is a summary. It records nothing that can't be recomputed from the inodes, so when it disagrees with them, it's the one that's out of date.
+- A crash between the inode write and the bitmap write produces exactly this state.
+
+**Trust the bitmap and do nothing?** The next file created can be given this inode number. Its inode overwrites ours, and the old directory entry now points at the new file. The original contents are lost, and two names share one inode that has a link count of 1. If the block bitmap is also wrong, the data blocks get reused the same way. Trusting the bitmap turns a harmless bookkeeping error into data loss.
+
+**`fsck` Pass 5:** It rebuilds the bitmaps from what Passes 1–4 found in use, and reports something like `Inode bitmap differences: +14`. Then it sets the bit and fixes the free counts. It trusts the inodes and directories over the bitmap.
+
+**Block claimed by two inodes:** No metadata says which one is right, so there's no good automatic answer. `e2fsck` handles this in Passes 1B–1D. It offers to *clone* the shared blocks, giving each inode its own copy, so neither file loses data, but at least one of them now contains the wrong bytes. A person has to check the contents (the file type, whether it opens, which file is newer) and decide.
+
+**Takeaway:** Trust redundant evidence that agrees over a single summary structure. When there isn't any, preserve both copies and let a human decide.
+:::
+
+
+
+## {background-color="#6E404F"}
+::: {.r-fit-text}
+What isn't clear?
+
+Comments? Thoughts?
+:::

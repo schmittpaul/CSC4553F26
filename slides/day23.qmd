@@ -1,0 +1,358 @@
+---
+title: CSC 4553
+subtitle: Fall 2026 - Day 23
+format:
+  clean-revealjs:
+    self-contained: true
+    incremental: true
+    margin: 0.15
+---
+
+## Admin
+:::{.nonincremental}
+- Quiz / Lab, as usual
+:::
+
+
+# Inodes {background-color="#40666e"}
+## Questions to consider
+:::{.nonincremental}
+- What information does an inode store, and why doesn't it include the file name?
+- Why can't we just use direct pointers for all files, and how do we solve the problem?
+:::
+
+## Inodes
+- Each inode tracks metadata about a file, including:
+  - Pointers to data blocks associated with the file
+  - [Link count]{.alert} (number of directory entries that point to this inode)
+  - Permissions, owner and group IDs, file size
+  - Timestamps (change, modification, access)
+  - (most things available from `stat()`)
+- Does **NOT** contain the file name
+  - Names live in directory entries, so one inode can have many names (hard links)
+
+## Inodes (cont'd)
+- Users see names; the OS works with inode numbers
+- Let's imagine inodes are 256 bytes, so we can store 80 in the example 20KB table
+![](images/inode_table.png)
+
+## Inodes (cont'd)
+:::: {.columns}
+::: {.column width="40%"}
+- We use the inode to reference the file's data blocks, which are separate from the inode itself
+- How should we track the data blocks for a file?
+  - One option: direct pointers
+    - Any problems with this approach?
+:::
+::: {.column width="2%"}
+:::
+::: {.column width="58%"}
+![](images/inode_layout.png)
+:::
+::::
+
+## Multi-level pointers
+:::: {.columns}
+::: {.column width="52%" .nonincremental}
+- Direct pointers alone limit file size. The ext2 fix: 15 pointers in the inode
+  - 12 [direct]{.alert}: point to data blocks
+  - 1 [single indirect]{.alert}: a block of pointers to data blocks
+  - 1 [double indirect]{.alert}: a block of pointers to single indirect blocks
+  - 1 [triple indirect]{.alert}: one more level
+- 4KB blocks, 32-bit (4-byte) block addresses
+:::
+::: {.column width="2%"}
+:::
+::: {.column width="46%" .nonincremental}
+- [Think]{.alert}: What is the largest file reachable using only direct pointers? Up through single, double, and triple indirect?
+- [Discuss]{.alert}: The inode is already in memory. How many disk reads to read the byte at offset 10,000? At 5,000,000? At 5GB?
+:::
+::::
+
+::: {.notes}
+Timing: ~2 min think, ~4 min pair, ~3 min share. Next slide is the answer key for the sizes.
+
+Key fact they need: a 4KB block holds 4096 / 4 = 1024 pointers.
+
+Max sizes:
+
+- Direct: 12 * 4KB = 48KB
+- + single: (12 + 1024) * 4KB = 4144KB (~4MB)
+- + double: (12 + 1024 + 1024^2) * 4KB (~4GB)
+- + triple: (12 + 1024 + 1024^2 + 1024^3) * 4KB (~4TB)
+
+Disk reads (count index blocks + the data block; inode already cached). Block ranges: direct 0-11, single 12-1035, double 1036-1,049,611, triple beyond.
+
+- Offset 10,000: block 2 (10000 / 4096), direct, 1 read
+- Offset 5,000,000: block 1220, in the double range, 3 reads (double block, single block, data)
+- Offset 5GB (5 * 2^30): block 1,310,720, past 1,049,611, triple range, 4 reads
+
+Follow-up: "Is 4 reads per block a problem?" leads into the next slide (most files are small; caching the index blocks helps for sequential reads).
+:::
+
+## Multi-level pointers: answers
+- Direct only: $12 * 4KB = 48KB$
+- Single indirect: $(12 + 1024) * 4KB = 4144KB$
+- Double indirect: $(12 + 1024 + 1024^2) * 4KB = \sim4GB$
+- Triple indirect: $(12 + 1024 + 1024^2 + 1024^3) * 4KB = \sim4TB$
+- Reads: offset 10,000 needs 1, offset 5,000,000 needs 3, offset 5GB needs 4
+
+## Inodes (cont'd)
+- Multi-level pointers support a wide range of file sizes with a fixed-size inode
+  - Used by ext2, ext3, and others
+- Downside: big files need up to 4 reads per data block (as you just computed). So why is this used?
+  - The vast majority of files are *small*, so optimizing for that case is fine
+
+## {background-color="#6E404F"}
+::: {.r-fit-text}
+What isn't clear?
+
+Comments? Thoughts?
+:::
+
+# File system component implementations {background-color="#40666e"}
+
+## Questions to consider
+:::{.nonincremental}
+- What data structures can be used to implement directories, and what are the trade-offs of each?
+- What are the trade-offs between contiguous, linked, and indexed data block allocation?
+- What are the options for tracking free blocks, and when does each make sense?
+:::
+
+## Directory implementation
+- A directory is a file of `<name, inode>` entries; we need to search, add, delete, and rename
+- Simplest structure: a linear list
+  - Easy to implement
+  - Downsides?
+    - Lookups are O(n), and we hit directories on every path lookup. Any way to speed it up?
+      - Caching: many OSes cache recent directory info
+      - Sorted lists / balanced trees: faster search, but keeping them sorted and balanced adds complexity
+
+## Directory implementation (cont'd)
+- Hash table: hash the file name to find its entry
+  - Pro: no more linear searching
+  - Any complications?
+    - Collisions are inevitable, so we need chaining or probing
+    - Fixed size: past the limit, the table has to grow
+  - Why not just use a giant hash table by default?
+    - Small tables fit in hardware caches, and most directories are small
+
+## Data block allocation
+- Where do a file's blocks go? No single best answer
+
+:::: {.columns}
+::: {.column width="33%"}
+**Contiguous**
+
+- Pro: fast sequential, simple
+- Con: external fragmentation, hard to grow
+- *Extents*: runs of blocks
+:::
+::: {.column width="33%"}
+**Linked**
+
+- Pro: no external fragmentation, easy to grow
+- Con: slow random access; one bad pointer loses the rest
+:::
+::: {.column width="33%"}
+**Indexed**
+
+- Index block of pointers to data blocks
+- The inode scheme from earlier
+:::
+::::
+
+## Free block tracking
+- [Bitmaps]{.alert}: one bit per block (0 = free, 1 = in-use)
+  - Space-efficient (32MB for a 1TB drive at 4KB blocks), fast bitwise scanning
+  - Used by ext2/3/4, NTFS
+  - Con: finding *contiguous* free blocks requires scanning
+- Modern large-scale file systems use [extent trees]{.alert} (XFS, Btrfs) or [B-trees]{.alert} (ZFS) that track *runs* of free blocks rather than individual ones
+
+## {background-color="#6E404F"}
+::: {.r-fit-text}
+What isn't clear?
+
+Comments? Thoughts?
+:::
+
+# Linux VFS {background-color="#40666e"}
+
+## Questions to consider
+:::{.nonincremental}
+- How does Linux support many different file systems (ext4, FAT32, NTFS) on the same machine simultaneously?
+- What does the kernel actually track when a process opens a file?
+- How do file descriptors relate to the kernel's internal representation of open files?
+:::
+
+## VFS
+- We want to support many different file systems on the same system (FAT32, NTFS, ext3, ext4) — solution: [Virtual File System (VFS)]{.alert}, an OO abstraction created by Sun
+- System call interface: APIs for user programs
+- [VFS]{.alert}: manages the namespace, keeps track of open files, reference counts, file system types, mount points, pathname traversal.
+- [File system module]{.alert}: understands how the file system is implemented on the disk. Can fetch and store metadata and data for a file, get directory contents, create and delete files and directories
+- [Buffer cache]{.alert}: no understanding of the file system; takes read and write requests for blocks or parts of a block and caches frequently used blocks.
+- [Device drivers]{.alert}: the components that actually know how to read and write data to the disk.
+
+## VFS (cont'd)
+![](images/vfs.png)
+
+## File descriptors
+- When a process calls `open()`, the OS returns a small non-negative integer: a [file descriptor]{.alert} (fd)
+- The fd is just an index into the process's [per-process file descriptor table]{.alert} (stored in the PCB)
+- Three fds are always pre-opened for every process:
+  - `0` → `stdin`, `1` → `stdout`, `2` → `stderr`
+- All subsequent file syscalls take the fd as their first argument:
+  - `read(fd, buf, n)`, `write(fd, buf, n)`, `close(fd)`, `lseek(fd, offset, whence)`
+- Why return an int instead of a pointer?
+  - Safety: the process can't dereference or forge a kernel pointer
+  - The kernel remains in control of the underlying state
+
+## Open file table
+- The per-process fd table doesn't hold file state directly — it points into a system-wide [open file table]{.alert}
+- Each entry in the open file table tracks:
+  - [Current offset]{.alert} (position for the next read/write)
+  - [Access mode]{.alert} (read-only, write-only, read-write, append)
+  - [Reference count]{.alert} (how many fd table entries point here)
+  - Pointer to the [inode]{.alert} (the actual file metadata + data block pointers)
+- Why two separate tables?
+  - Two processes independently `open()` the same file → two open file table entries → [independent positions]{.alert}
+  - `fork()` copies the fd table, so parent and child [share]{.alert} the same open file table entry → shared position and reference count incremented
+
+
+## Three-table model
+- Per-process [fd table]{.alert} (in PCB): small, just indices
+- System-wide [open file table]{.alert}: one entry per `open()` call
+- System-wide [inode table]{.alert}: one entry per file, regardless of how many times it's open
+- Key: the *name* of a file lives in a directory; the *file itself* is the inode
+
+
+## Three-table model activity
+:::{.nonincremental}
+- Process A opens `/etc/passwd`, then calls `fork()` to create Process B
+- Separately, Process C opens `/etc/passwd` on its own
+- **Draw the three-table model** for all three processes
+  - What fd table, open file table, and inode table entries exist?
+  - Which entries are shared between which processes?
+  - If Process A reads 100 bytes, what happens to Process B's file position? Process C's?
+:::
+
+::: {.notes}
+**Answer:**
+
+fd tables: A and B each have fd=3 pointing to OFT entry #1. C has fd=3 pointing to OFT entry #2.
+
+Open file table: two entries.
+- OFT #1 (shared by A and B): offset=0, refcount=2, → inode for /etc/passwd. fork() copies the fd table, so A and B point to the same OFT entry.
+- OFT #2 (C only): offset=0, refcount=1, → same inode.
+
+Inode table: one entry for /etc/passwd. Both OFT entries point to it.
+
+Consequences:
+- A and B share OFT #1, so they share the file offset. If A reads 100 bytes, the offset advances to 100 — and B's next read starts at byte 100.
+- C has its own OFT entry, so its offset is independent. A's read does not affect C's position.
+
+Key takeaway: fork() shares the open file table entry (shared position), but independent open() calls create separate entries (independent positions).
+:::
+
+## Three-table model activity (cont'd)
+```
+Process A                         Open File Table                    Inode Table
+FD table                           system-wide                       system-wide
+---------                         ----------------                  ------------
+fd 3 --------------------------\
+                                \
+                                 > OFT entry #1  ----------------\
+                                /  file position = 0              \
+fd 3 --------------------------/   access mode = read              \
+---------                            refcount = 2                   \
+Process B                                                             > inode for /etc/passwd
+FD table                                                             /  metadata for the file
+                                                                    /
+Process C                                                          /
+FD table                                                          /
+---------                         ----------------               /
+fd 3 --------------------------->  OFT entry #2  ---------------/
+                                   file position = 0
+                                   access mode = read
+                                   refcount = 1
+```
+
+## Three-table model activity (cont'd)
+
+
+```
+A fd 3 ----\
+            > OFT #1: file position = 100
+B fd 3 ----/
+
+C fd 3 ----> OFT #2: file position = 0
+```
+
+
+## VFS: Four key abstractions
+- [Superblock]{.alert}: one per mounted file system; tracks the file system type, size, status, and other info
+- [Inode]{.alert}: one per file; tracks file type, permissions, owner, size, pointers to data blocks, etc.
+- [Dentry]{.alert}: one per directory entry; tracks the name and pointer to the inode
+- [File]{.alert}: one per open file; tracks the current position, pointer to the inode, pointer to the dentry, etc.
+
+## {background-color="#6E404F"}
+::: {.r-fit-text}
+What isn't clear?
+
+Comments? Thoughts?
+:::
+
+# Lookups and Mounting {background-color="#40666e"}
+## Questions to consider
+:::{.nonincremental}
+- How does the OS resolve a pathname like `/home/prs/foo.txt` into the actual file data on disk?
+- Why are path lookups expensive, and how does the OS mitigate this cost?
+- How does mounting allow different file system types to coexist in a single directory tree?
+:::
+
+## Lookups
+:::{.nonincremental}
+- Where does the lookup start?
+  - [Absolute path]{.alert}: at the root inode (inode 2, found via the superblock)
+  - [Relative path]{.alert}: at the process's current working directory inode (stored in the PCB)
+- Each path component costs two reads, one for the directory's inode and one for its data block. Opening `/home/prs/foo.txt`:
+```
+inode 2  (/)       -> "/" dir block    -> home    = inode 12
+inode 12 (home)    -> "home" dir block -> prs     = inode 40
+inode 40 (prs)     -> "prs" dir block  -> foo.txt = inode 57
+inode 57 (foo.txt) -> file data blocks
+```
+- That's 7 reads before any file data, and it happens on every `open()`
+- The fix is the [dentry cache]{.alert} in the VFS, which caches name → inode for each component. Opening the same path again never touches the disk
+::: 
+
+::: {.notes}
+Assumptions behind "7": nothing cached (not even the root inode), each directory fits in one block, one read per inode. Inode numbers are made up.
+
+Caching is per component, not per path prefix. If only `prs` is cached, you still read the `prs` directory block to find `foo.txt`, plus foo.txt's inode, so 2 reads instead of 7.
+
+If asked about the trade-off: dentry cache memory competes with the page cache and process memory.
+:::
+
+## Mounting
+- How do we support multiple file systems on the same machine?
+- We can use the concept of [mounting]{.alert} to attach different file systems to different points in the directory tree
+- For example, we might have an ext4 file system mounted at `/` and a FAT32 file system mounted at `/mnt/usb`
+- When we access a file under `/mnt/usb`, the VFS will route the request to the appropriate file system module based on the [mount point]{.alert} and the path being accessed
+
+## Mounting (cont'd)
+- VFS handles the interface for lookups
+- When a file system is mounted, it registers itself with the VFS
+  - In Linux: function pointers associated with common IO operations: e.g. `read()`, `write()`, `lookup()`
+- VFS has *in-memory* objects for each of the *on-disk* structures
+  - superblock
+  - `struct inode` for each open inode
+  - `dentry` object, for cached directory entries
+- These abstractions allow many file system implementations to coexist in the same namespace
+
+## {background-color="#6E404F"}
+::: {.r-fit-text}
+What isn't clear?
+
+Comments? Thoughts?
+:::
