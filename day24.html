@@ -1252,205 +1252,83 @@ margin-right: 0; }
 </ul>
 </section>
 <section>
-<section id="file-system-consistency" class="title-slide slide level1 center" data-background-color="#40666e">
-<h1>File system consistency</h1>
+<section id="finishing-up-lookups-and-mounting" class="title-slide slide level1 center" data-background-color="#40666e">
+<h1>Finishing up: lookups and mounting</h1>
 
 </section>
-<section id="questions-to-consider" class="slide level2">
-<h2>Questions to consider</h2>
+<section id="lookups" class="slide level2">
+<h2>Lookups</h2>
 <ul>
-<li>What can go wrong when a crash interrupts a multi-step file system operation like appending to a file?</li>
-<li>How does <code>fsck</code> detect and repair file system inconsistencies, and what are its limitations?</li>
-<li>How does journaling maintain consistency across crashes, and what ordering guarantees matter?</li>
-<li>What is the difference between ordered and journal modes?</li>
+<li>Where does the lookup start?
+<ul>
+<li><span class="alert">Absolute path</span>: at the root inode (always inode 2; the superblock tells you where the inode table is)</li>
+<li><span class="alert">Relative path</span>: at the process’s current working directory inode (stored in the PCB)</li>
+</ul></li>
+<li>Each path component costs two reads, one for the directory’s inode and one for its data block. Opening <code>/home/prs/foo.txt</code>:</li>
+</ul>
+<pre><code>inode 2  (/)       -&gt; &quot;/&quot; dir block    -&gt; home    = inode 12
+inode 12 (home)    -&gt; &quot;home&quot; dir block -&gt; prs     = inode 40
+inode 40 (prs)     -&gt; &quot;prs&quot; dir block  -&gt; foo.txt = inode 57
+inode 57 (foo.txt) -&gt; file data blocks</code></pre>
+<ul>
+<li>That’s 7 reads before any file data, and it happens on every <code>open()</code></li>
+<li>The fix is the <span class="alert">dentry cache</span> in the VFS, which caches name → inode for each component. Opening the same path again never touches the disk</li>
+</ul>
+<aside class="notes">
+<p>Assumptions behind “7”: nothing cached (not even the root inode), each directory fits in one block, one read per inode. Inode numbers are made up.</p>
+<p>Caching is per component, not per path prefix. If only <code>prs</code> is cached, you still read the <code>prs</code> directory block to find <code>foo.txt</code>, plus foo.txt’s inode, so 2 reads instead of 7.</p>
+<style type="text/css">
+span.MJX_Assistive_MathML {
+position:absolute!important;
+clip: rect(1px, 1px, 1px, 1px);
+padding: 1px 0 0 0!important;
+border: 0!important;
+height: 1px!important;
+width: 1px!important;
+overflow: hidden!important;
+display:block!important;
+}</style></aside>
+</section>
+<section id="mounting" class="slide level2">
+<h2>Mounting</h2>
+<ul>
+<li class="fragment"><span class="alert">Mounting</span> attaches a whole file system at a directory (the <span class="alert">mount point</span>) in the existing tree
+<ul>
+<li class="fragment">e.g., ext4 at <code>/</code> and FAT32 at <code>/mnt/usb</code></li>
+</ul></li>
+<li class="fragment">Each file system type registers its operations (<code>read()</code>, <code>write()</code>, <code>lookup()</code>) with the VFS</li>
+<li class="fragment">When a lookup reaches a mount point, the VFS continues from the mounted file system’s root inode, using that file system’s operations</li>
+<li class="fragment">Result: many file system implementations, one namespace</li>
 </ul>
 </section>
-<section id="consistency" class="slide level2">
-<h2>Consistency</h2>
-<ul>
-<li class="fragment">Machines can crash / reboot unexpectedly.</li>
-<li class="fragment">Example: bitmap + inode + data block. Append operation results in three writes
-<ul>
-<li class="fragment">What outcomes are possible from a crash?</li>
-</ul></li>
-</ul>
-</section>
-<section id="consistency-contd" class="slide level2">
-<h2>Consistency (cont’d)</h2>
-<ul>
-<li class="fragment">One operation succeeds
-<ul>
-<li class="fragment">Just inode is updated
-<ul>
-<li class="fragment">Pointing to garbage</li>
-<li class="fragment">Inconsistent with bitmap</li>
-</ul></li>
-<li class="fragment">Just the bitmap is updated
-<ul>
-<li class="fragment">Inconsistent with inode</li>
-<li class="fragment">If we do nothing, we have a space leak</li>
-</ul></li>
-<li class="fragment">Just the data block is written (no inconsistency for FS, still bad)</li>
-</ul></li>
-</ul>
-</section>
-<section id="consistency-contd-1" class="slide level2">
-<h2>Consistency (cont’d)</h2>
-<ul>
-<li class="fragment">Two operations succeed
-<ul>
-<li class="fragment">Inode and data, not bitmap
-<ul>
-<li class="fragment">Inconsistent FS</li>
-</ul></li>
-<li class="fragment">Bitmap and data, not inode
-<ul>
-<li class="fragment">Inconsistent and we have no idea who (inode) owns the data</li>
-</ul></li>
-<li class="fragment">Bitmap + inode done, not data
-<ul>
-<li class="fragment">Big problem. FS is consistent, but data is garbage</li>
-</ul></li>
-</ul></li>
-</ul>
-</section>
-<section id="consistency-contd-2" class="slide level2">
-<h2>Consistency (cont’d)</h2>
-<ul>
-<li class="fragment">What should we do?</li>
-<li class="fragment">Atomicity across multiple disk writes isn’t guaranteed: a crash between writes leaves the FS in a partial state</li>
-<li class="fragment">We can allow things to fail, and try to recover from inconsistencies after the fact</li>
-<li class="fragment">We can use a journal</li>
-</ul>
-</section>
-<section id="consistency-checking" class="slide level2">
-<h2>Consistency checking</h2>
-<ul>
-<li class="fragment"><code>fsck</code>: file system consistency check. Uses up to six passes:
-<ul>
-<li class="fragment">Pass 1: scan superblock and all inodes
-<ul>
-<li class="fragment">for each inode, ensure metadata makes sense (valid permissions, sensible/valid block numbers)</li>
-</ul></li>
-<li class="fragment">Pass 2 &amp; 3: check directories
-<ul>
-<li class="fragment">Do <code>.</code> and <code>..</code> create a cycle-less namespace?</li>
-<li class="fragment">Orphaned directories are placed in <code>lost+found</code></li>
-</ul></li>
-<li class="fragment">Pass 4: Check ref counts</li>
-<li class="fragment">Pass 5: check bitmaps
-<ul>
-<li class="fragment">Do the in-use bitmaps match the current inode, block state?</li>
-</ul></li>
-<li class="fragment">Pass 6: check sectors (optional)</li>
-</ul></li>
-</ul>
-</section>
-<section id="consistency-checking-contd" class="slide level2">
-<h2>Consistency checking (cont’d)</h2>
-<ul>
-<li class="fragment"><code>fsck</code> is a powerful tool, but
-<ul>
-<li class="fragment">It requires the file system to be unmounted, which can lead to downtime</li>
-<li class="fragment">This is a massive operation, can take hours… Should we really take this extreme approach for a potentially small issue?</li>
-<li class="fragment">It doesn’t fix all problems (bitmap and inode are consistent but point to garbage)</li>
-<li class="fragment">Allows things to break then tries to repair</li>
-</ul></li>
-<li class="fragment">There has to be a better way to maintain consistency in the first place, which leads us to <span class="alert">journaling</span></li>
-</ul>
-</section>
-<section id="journaling" class="slide level2">
-<h2>Journaling</h2>
-<ul>
-<li class="fragment">Like any hard systems problem, we’ll steal ideas from others (in this case databases)</li>
-<li class="fragment">The idea is to write an operation’s intent to a journal before performing the actual operation</li>
-<li class="fragment">If the system crashes, we can replay the journal to complete any operations that were in-flight</li>
-<li class="fragment">Journaling can be implemented in different ways:
-<ul>
-<li class="fragment"><span class="alert">Ordered mode</span>: only journal metadata changes (e.g., inode updates, bitmap changes)</li>
-<li class="fragment"><span class="alert">Journal mode</span>: both metadata and data are written to the journal</li>
-</ul></li>
-</ul>
-</section>
-<section id="ext3-journaling" class="slide level2">
-<h2>Ext3 journaling</h2>
-<ul>
-<li class="fragment">Transaction begin and end markers in the journal, plus actual data to be written</li>
-<li class="fragment">Naive order of operations:
-<ul>
-<li class="fragment">Write journal entry</li>
-<li class="fragment">Write to disk</li>
-</ul></li>
-<li class="fragment">What happens if the system crashes in the middle of the journal write (say, Db is not written)?
-<ul>
-<li class="fragment">Could write garbage when replaying the transaction upon boot</li>
-<li class="fragment">Now what?</li>
-</ul></li>
-</ul>
-</section>
-<section id="ext3-journaling-contd" class="slide level2">
-<h2>Ext3 journaling (cont’d)</h2>
-<ul>
-<li class="fragment">Ext3 uses ordered mode journaling, which means that only metadata changes are journaled, and data blocks are written directly to their final location on disk
-<ul>
-<li class="fragment">We have to be <em>careful</em> about the order of operations to maintain consistency</li>
-</ul></li>
-<li class="fragment">We need to break the transaction into multiple steps, and write them in a specific order to ensure consistency
-<ul>
-<li class="fragment">Write data blocks to their <span class="alert">final disk location</span> (never to the journal)</li>
-<li class="fragment">Write metadata blocks to the journal</li>
-<li class="fragment">Write transaction end marker to journal (MUST be last, known as a transaction <span class="alert">commit</span>)</li>
-<li class="fragment">Write (checkpoint) metadata blocks to their final disk location</li>
-</ul></li>
-<li class="fragment">The key invariant: data is on disk <em>before</em> the journal commit that makes the new metadata visible</li>
-</ul>
-<!-- ## Another example: Log-structure File System
-- Assumption: memory keeps growing, so writes are most important since reads will be done from memory
-- Data are written to circular log, never overwriting data
-- Metadata and data are not in fixed positions
-- FS is occasionally checkpointed
-- Side bonus: implicit versioning... easy to look back to older version of files
-
-## Log-structure File System (cont'd)
-- Pros?
-  - Fast writes, since we just append to the log
-  - Crash recovery reads the checkpoint region to restore a consistent inode map, then scans forward in the log for any newer inode map segments written after the checkpoint
-- Cons?
-  - Reads can be slow, since data may be scattered across the log
-  - Space management can be complex, we need garbage collection to reclaim space from deleted files and old versions
-  - Not widely used in practice, but the ideas have influenced modern file systems like `ZFS` and `Btrfs`, which use copy-on-write techniques to achieve similar benefits -->
-<!-- ## Copy-on-write file systems
-- Traditional write:
-  - `[read block] → [modify in memory] → [write back to same disk block]`
-- Copy-on-write (COW) write:
-  - `[read block] → [modify in memory] → [write to new disk block] → [update metadata to point to new block]`
-- Pros?
-  - Crash consistency: since we never overwrite existing data, we can always recover to a consistent state
-  - Snapshots and versioning: we can easily create snapshots by just keeping references to old blocks -->
+<section id="section" class="slide level2" data-background-color="#6E404F">
+<h2></h2>
+<div class="r-fit-text">
+<p>What isn’t clear?</p>
+<p>Comments? Thoughts?</p>
+</div>
 </section></section>
 <section>
 <section id="recovering-a-damaged-file-system" class="title-slide slide level1 center" data-background-color="#40666e">
 <h1>Recovering a damaged file system</h1>
 
 </section>
-<section id="questions-to-consider-1" class="slide level2">
+<section id="questions-to-consider" class="slide level2">
 <h2>Questions to consider</h2>
 <ul>
 <li>If the superblock is destroyed, how does anything else on the disk get found?</li>
 <li>Where does ext2 keep backup copies of the superblock, and why not in every group?</li>
 <li>When a file is deleted, what is actually erased, and what is still on disk?</li>
-<li>When two pieces of metadata disagree, which one do you trust?</li>
 </ul>
 </section>
-<section id="when-journaling-isnt-enough" class="slide level2">
-<h2>When journaling isn’t enough</h2>
+<section id="when-metadata-gets-damaged" class="slide level2">
+<h2>When metadata gets damaged</h2>
 <ul>
-<li class="fragment">Journaling protects against a crash <em>in the middle of an update</em></li>
-<li class="fragment">It does not protect against:
+<li class="fragment">Things that can wreck a file system’s metadata:
 <ul>
 <li class="fragment">A bad sector, or a bug, that overwrites metadata</li>
 <li class="fragment">A user who runs <code>rm</code> on the wrong file</li>
-<li class="fragment">Damage to the structures the journal itself depends on</li>
+<li class="fragment">A crash in the middle of an update (more on this at the end)</li>
 </ul></li>
 <li class="fragment">The <span class="alert">superblock</span> is the worst case: it records the block size, blocks per group, and inodes per group
 <ul>
@@ -1464,13 +1342,26 @@ margin-right: 0; }
 <ul>
 <li class="fragment">ext2/3/4 divide the disk into <span class="alert">block groups</span>, each with its own bitmaps, inodes, and data blocks</li>
 <li class="fragment">ext2/3/4 keep <span class="alert">copies of the superblock</span> (and group descriptors) in other block groups</li>
-<li class="fragment">The primary always sits at <span class="alert">byte offset 1024</span>, no matter the block size</li>
-<li class="fragment">A copy in group <code>g</code> sits at the start of that group:
-<ul>
-<li class="fragment"><code>block = s_first_data_block + g × s_blocks_per_group</code></li>
-<li class="fragment"><code>s_first_data_block</code> is 1 for 1 KB blocks, 0 for larger blocks</li>
-</ul></li>
+<li class="fragment">The primary always sits at <span class="alert">byte offset 1024</span>, no matter the block size: the first 1024 bytes are reserved for a boot loader</li>
+<li class="fragment">Each backup sits in the <span class="alert">first block of its group</span></li>
 <li class="fragment">How do you know it’s a superblock? Check the magic number: <code>0xEF53</code> at offset 56</li>
+</ul>
+</section>
+<section id="where-does-group-0-start" class="slide level2">
+<h2>Where does group 0 start?</h2>
+<pre><code>1 KB blocks:  [ blk 0: boot ][ blk 1: superblock ][ ... ]   group 1 starts at blk 8193
+                 not in any    ^ group 0 starts here
+                 group
+
+4 KB blocks:  [ blk 0: boot + superblock + unused ][ ... ]   group 1 starts at blk 32768
+                ^ group 0 starts here</code></pre>
+<ul>
+<li>1 KB blocks: block 0 is <em>only</em> the boot area, so group 0 starts at block 1</li>
+<li>Larger blocks: the superblock fits inside block 0, so group 0 starts at block 0</li>
+<li>The superblock records which: <code>s_first_data_block</code>. Then group <code>g</code> starts at
+<ul>
+<li><code>block = s_first_data_block + g × s_blocks_per_group</code></li>
+</ul></li>
 </ul>
 </section>
 <section id="which-groups-get-a-backup" class="slide level2">
@@ -1492,23 +1383,18 @@ margin-right: 0; }
 <li>Which groups hold a superblock copy?</li>
 <li>At which block number does each copy start?</li>
 </ul></li>
-<li>What would change with 4 KB blocks and 32768 blocks per group?</li>
 </ul>
 </section>
 <section id="activity-find-the-backups-contd" class="slide level2">
 <h2>Activity: find the backups (cont’d)</h2>
 <ul>
 <li>Groups 0, 1, 3, 5, 7, 9</li>
-<li>With 1 KB blocks, <code>s_first_data_block = 1</code>:
+<li>1 KB blocks, so <code>s_first_data_block = 1</code>, and each copy is at <code>1 + g × 8192</code>:
 <ul>
 <li>Primary: block 1 (byte 1024)</li>
 <li>Backups: 8193, 24577, 40961, 57345, 73729</li>
 </ul></li>
-<li>With 4 KB blocks, <code>s_first_data_block = 0</code>:
-<ul>
-<li>Primary is still at byte 1024, which is inside block 0</li>
-<li>Backups: 32768, 98304, 163840, …</li>
-</ul></li>
+<li>Check: <code>dumpe2fs</code> on a file system with this geometry lists exactly these blocks</li>
 </ul>
 </section>
 <section id="finding-backups-with-the-tools" class="slide level2">
@@ -1517,27 +1403,28 @@ margin-right: 0; }
 <li class="fragment"><code>mke2fs -n</code> runs a dry run and prints where the backups <em>would</em> be. It must use the same options as the original <code>mkfs</code></li>
 <li class="fragment"><code>dumpe2fs</code> reads them straight from the disk if it can read the primary:</li>
 </ul>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode numberSource bash number-lines code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a aria-label="1"></a><span class="ex">$</span> dumpe2fs disk.img <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-i</span> superblock</span>
-<span id="cb1-2"><a aria-label="2"></a>  <span class="ex">Primary</span> superblock at 1, Group descriptors at 2-2</span>
-<span id="cb1-3"><a aria-label="3"></a>  <span class="ex">Backup</span> superblock at 8193, Group descriptors at 8194-8194</span>
-<span id="cb1-4"><a aria-label="4"></a>  <span class="ex">...</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode numberSource bash number-lines code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><a aria-label="1"></a><span class="ex">$</span> dumpe2fs disk.img <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-i</span> superblock</span>
+<span id="cb3-2"><a aria-label="2"></a>  <span class="ex">Primary</span> superblock at 1, Group descriptors at 2-2</span>
+<span id="cb3-3"><a aria-label="3"></a>  <span class="ex">Backup</span> superblock at 8193, Group descriptors at 8194-8194</span>
+<span id="cb3-4"><a aria-label="4"></a>  <span class="ex">...</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <ul>
-<li class="fragment"><code>e2fsck</code> and <code>debugfs</code> can be told to use a backup:</li>
+<li class="fragment">If the primary is damaged, every tool can be told to use a backup:</li>
 </ul>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode numberSource bash number-lines code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a aria-label="1"></a><span class="ex">$</span> e2fsck <span class="at">-b</span> 8193 <span class="at">-B</span> 1024 disk.img</span>
-<span id="cb2-2"><a aria-label="2"></a><span class="ex">$</span> debugfs <span class="at">-s</span> 8193 <span class="at">-b</span> 1024 disk.img</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode numberSource bash number-lines code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><a aria-label="1"></a><span class="ex">$</span> dumpe2fs <span class="at">-o</span> superblock=8193 <span class="at">-o</span> blocksize=1024 disk.img</span>
+<span id="cb4-2"><a aria-label="2"></a><span class="ex">$</span> e2fsck <span class="at">-b</span> 8193 <span class="at">-B</span> 1024 disk.img    <span class="co"># the checker/repair tool; more at the end</span></span>
+<span id="cb4-3"><a aria-label="3"></a><span class="ex">$</span> debugfs <span class="at">-s</span> 8193 <span class="at">-b</span> 1024 disk.img</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="backups-are-stale" class="slide level2">
 <h2>Backups are stale</h2>
 <ul>
-<li class="fragment">Copies are written by <code>mkfs</code>, and later by tools like <code>e2fsck</code>, <code>tune2fs</code>, and <code>resize2fs</code></li>
+<li class="fragment">Copies are written by <code>mkfs</code>, and later only by maintenance tools like <code>tune2fs</code> and <code>resize2fs</code></li>
 <li class="fragment">They are <span class="alert">not</span> updated on every write, which would multiply the cost of every allocation</li>
 <li class="fragment">So, a backup’s free-block and free-inode counts are out of date
 <ul>
 <li class="fragment">The fields you need to <em>find</em> things (block size, blocks per group, inodes per group) never change</li>
-<li class="fragment">The counts can be recomputed from the bitmaps, which is exactly what <code>fsck</code> does</li>
+<li class="fragment">The counts can be recomputed by counting the set bits in the bitmaps</li>
 </ul></li>
-<li class="fragment">After recovering from a backup, <code>e2fsck</code> rewrites the primary from it</li>
+<li class="fragment">Once the file system is readable again, <code>e2fsck</code> can rewrite the primary from the backup</li>
 </ul>
 </section>
 <section id="deleted-is-not-erased" class="slide level2">
@@ -1551,7 +1438,7 @@ margin-right: 0; }
 </ul></li>
 <li class="fragment">What it <span class="alert">doesn’t</span> do: zero the inode’s block pointers, or touch the data blocks</li>
 <li class="fragment">Until something reuses those blocks, the contents are still there</li>
-<li class="fragment">The <span class="alert">filename</span> is gone for good: it lived in the directory entry, not the inode</li>
+<li class="fragment">The <span class="alert">filename</span> lived in the directory entry, not the inode. Removing an entry either merges its space into the entry before it, or sets its inode field to 0. Either way the name bytes stay until that space is reused, which is why <code>ls -d</code> can still show it</li>
 </ul>
 </section>
 <section id="debugfs-a-file-system-debugger" class="slide level2">
@@ -1608,57 +1495,125 @@ margin-right: 0; }
 </section>
 <section id="a-recovery-session" class="slide level2">
 <h2>A recovery session</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode numberSource bash number-lines code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><a aria-label="1"></a><span class="ex">$</span> debugfs <span class="at">-c</span> disk.img</span>
-<span id="cb3-2"><a aria-label="2"></a><span class="ex">debugfs:</span>  lsdel</span>
-<span id="cb3-3"><a aria-label="3"></a> <span class="ex">Inode</span>  Owner  Mode    Size      Blocks   Time deleted</span>
-<span id="cb3-4"><a aria-label="4"></a>    <span class="ex">14</span>   1000 100644  48213    48/   48  Tue Nov 17 10:02:11 2026</span>
-<span id="cb3-5"><a aria-label="5"></a><span class="ex">debugfs:</span>  stat <span class="op">&lt;</span>14<span class="op">&gt;</span>          <span class="co"># sanity-check size and block pointers</span></span>
-<span id="cb3-6"><a aria-label="6"></a><span class="ex">debugfs:</span>  dump <span class="op">&lt;</span>14<span class="op">&gt;</span> recovered</span>
-<span id="cb3-7"><a aria-label="7"></a><span class="ex">$</span> file recovered</span>
-<span id="cb3-8"><a aria-label="8"></a><span class="ex">recovered:</span> PNG image data, 640 x 480, 8-bit/color RGBA, non-interlaced</span>
-<span id="cb3-9"><a aria-label="9"></a><span class="ex">$</span> mv recovered recovered.png</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode numberSource bash number-lines code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><a aria-label="1"></a><span class="ex">$</span> debugfs <span class="at">-c</span> disk.img</span>
+<span id="cb5-2"><a aria-label="2"></a><span class="ex">debugfs:</span>  lsdel</span>
+<span id="cb5-3"><a aria-label="3"></a> <span class="ex">Inode</span>  Owner  Mode    Size      Blocks   Time deleted</span>
+<span id="cb5-4"><a aria-label="4"></a>    <span class="ex">14</span>   1000 100644  48213    49/   49  Tue Nov 17 10:02:11 2026</span>
+<span id="cb5-5"><a aria-label="5"></a><span class="ex">debugfs:</span>  stat <span class="op">&lt;</span>14<span class="op">&gt;</span>          <span class="co"># sanity-check size and block pointers</span></span>
+<span id="cb5-6"><a aria-label="6"></a><span class="ex">debugfs:</span>  dump <span class="op">&lt;</span>14<span class="op">&gt;</span> recovered</span>
+<span id="cb5-7"><a aria-label="7"></a><span class="ex">$</span> file recovered</span>
+<span id="cb5-8"><a aria-label="8"></a><span class="ex">recovered:</span> PNG image data, 640 x 480, 8-bit/color RGBA, non-interlaced</span>
+<span id="cb5-9"><a aria-label="9"></a><span class="ex">$</span> mv recovered recovered.png</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <ul>
 <li class="fragment">No name, no extension: identify it by its <span class="alert">magic number</span>, the fixed signature at the start of most file formats</li>
 </ul>
 </section>
-<section id="why-this-is-harder-on-ext3ext4" class="slide level2">
-<h2>Why this is harder on ext3/ext4</h2>
+<section id="section-1" class="slide level2" data-background-color="#6E404F">
+<h2></h2>
+<div class="r-fit-text">
+<p>What isn’t clear?</p>
+<p>Comments? Thoughts?</p>
+</div>
+</section></section>
+<section>
+<section id="file-system-consistency" class="title-slide slide level1 center" data-background-color="#40666e">
+<h1>File system consistency</h1>
+
+</section>
+<section id="questions-to-consider-1" class="slide level2">
+<h2>Questions to consider</h2>
 <ul>
-<li class="fragment">On delete, ext3 <span class="alert">zeroes the inode’s block pointers</span>, and ext4 clears its extent tree
-<ul>
-<li class="fragment">The data is still on disk, but nothing says where it is</li>
-</ul></li>
-<li class="fragment">Recovery tools fall back on:
-<ul>
-<li class="fragment">Old copies of the inode still in the <span class="alert">journal</span> (<code>extundelete</code>)</li>
-<li class="fragment"><span class="alert">Carving</span>: scan raw blocks for magic numbers, with no file system metadata at all (<code>photorec</code>)</li>
-</ul></li>
-<li class="fragment">Takeaway: the moment you notice a deletion, <span class="alert">stop writing to that disk</span>. Every write may reuse a block you need</li>
+<li>What can go wrong when a crash interrupts a multi-step file system operation like appending to a file?</li>
+<li>How does <code>fsck</code> detect and repair file system inconsistencies, and what are its limitations?</li>
+<li>How does journaling maintain consistency across crashes, and what ordering guarantees matter?</li>
 </ul>
 </section>
-<section id="activity-who-do-you-trust" class="slide level2">
-<h2>Activity: who do you trust?</h2>
+<section id="consistency" class="slide level2">
+<h2>Consistency</h2>
 <ul>
-<li>A file has a valid directory entry and a valid inode with sensible block pointers</li>
-<li>But its bit in the <span class="alert">inode bitmap</span> says the inode is free
+<li class="fragment">Machines can crash / reboot unexpectedly</li>
+<li class="fragment">Example: appending a block to a file takes three writes: <span class="alert">bitmap</span>, <span class="alert">inode</span>, <span class="alert">data block</span></li>
+<li class="fragment">The disk can’t make all three atomic. What outcomes are possible from a crash?</li>
+</ul>
+</section>
+<section id="what-a-crash-can-leave-behind" class="slide level2">
+<h2>What a crash can leave behind</h2>
+<table class="caption-top">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Writes that finished</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Inode only</td>
+<td>Inode points at garbage; disagrees with bitmap</td>
+</tr>
+<tr class="even">
+<td>Bitmap only</td>
+<td>Block marked used, nobody owns it: space leak</td>
+</tr>
+<tr class="odd">
+<td>Data only</td>
+<td>FS is consistent, the write is just lost</td>
+</tr>
+<tr class="even">
+<td>Inode + data</td>
+<td>Disagrees with bitmap; block could be handed out again</td>
+</tr>
+<tr class="odd">
+<td>Bitmap + data</td>
+<td>Block used, no idea which inode owns it</td>
+</tr>
+<tr class="even">
+<td>Bitmap + inode</td>
+<td>FS is <span class="alert">consistent</span>, but the file contains garbage</td>
+</tr>
+</tbody>
+</table>
 <ul>
-<li>Which piece of metadata is most likely wrong? Why?</li>
-<li>What happens if you trust the bitmap and do nothing?</li>
-<li>What does <code>fsck</code> Pass 5 do here?</li>
+<li class="fragment">Two strategies: repair after the fact (<code>fsck</code>), or prevent it (journaling)</li>
+</ul>
+</section>
+<section id="consistency-checking-fsck" class="slide level2">
+<h2>Consistency checking: <code>fsck</code></h2>
+<ul>
+<li class="fragment">Scans every piece of metadata and repairs what disagrees
+<ul>
+<li class="fragment">Pass 1: superblock and every inode (sane mode, valid block numbers?)</li>
+<li class="fragment">Pass 2–3: directories (<code>.</code>/<code>..</code> form a tree? orphans go to <code>lost+found</code>)</li>
+<li class="fragment">Pass 4: link counts</li>
+<li class="fragment">Pass 5: rebuild the bitmaps and compare</li>
 </ul></li>
-<li>A data block is claimed by two different inodes. Now what?</li>
+<li class="fragment">Limitations
+<ul>
+<li class="fragment">FS must be unmounted, and a full scan can take hours</li>
+<li class="fragment">Can’t catch the bitmap + inode case: everything agrees, the data is just wrong</li>
+</ul></li>
+</ul>
+</section>
+<section id="journaling" class="slide level2">
+<h2>Journaling</h2>
+<ul>
+<li class="fragment">Borrowed from databases: write the operation’s <span class="alert">intent</span> to a journal first</li>
+<li class="fragment"><span class="alert">Journal mode</span>: metadata <em>and</em> data go through the journal (safest, every block written twice)</li>
+<li class="fragment"><span class="alert">Ordered mode</span> (ext3 default): only metadata is journaled, so write order matters:
+<ol type="1">
+<li class="fragment">Write data blocks to their <span class="alert">final location</span></li>
+<li class="fragment">Write metadata blocks to the journal</li>
+<li class="fragment">Write the <span class="alert">commit</span> record (must be last)</li>
+<li class="fragment">Checkpoint: write metadata to its final location</li>
+</ol></li>
+<li class="fragment">After a crash, <span class="alert">replay</span> every committed transaction; ignore any without a commit record</li>
+<li class="fragment">Key invariant: data is on disk <em>before</em> the commit that makes the new metadata visible</li>
 </ul>
 <aside class="notes">
-<p><strong>Which is most likely wrong?</strong> The bitmap.</p>
-<ul>
-<li>The directory entry and the inode are two separate pieces of evidence, and they agree: the entry names the inode, and the inode looks live (sensible mode, link count ≥ 1, no deletion time, valid block pointers).</li>
-<li>The bitmap is a summary. It records nothing that can’t be recomputed from the inodes, so when it disagrees with them, it’s the one that’s out of date.</li>
-<li>A crash between the inode write and the bitmap write produces exactly this state.</li>
-</ul>
-<p><strong>Trust the bitmap and do nothing?</strong> The next file created can be given this inode number. Its inode overwrites ours, and the old directory entry now points at the new file. The original contents are lost, and two names share one inode that has a link count of 1. If the block bitmap is also wrong, the data blocks get reused the same way. Trusting the bitmap turns a harmless bookkeeping error into data loss.</p>
-<p><strong><code>fsck</code> Pass 5:</strong> It rebuilds the bitmaps from what Passes 1–4 found in use, and reports something like <code>Inode bitmap differences: +14</code>. Then it sets the bit and fixes the free counts. It trusts the inodes and directories over the bitmap.</p>
-<p><strong>Block claimed by two inodes:</strong> No metadata says which one is right, so there’s no good automatic answer. <code>e2fsck</code> handles this in Passes 1B–1D. It offers to <em>clone</em> the shared blocks, giving each inode its own copy, so neither file loses data, but at least one of them now contains the wrong bytes. A person has to check the contents (the file type, whether it opens, which file is newer) and decide.</p>
-<p><strong>Takeaway:</strong> Trust redundant evidence that agrees over a single summary structure. When there isn’t any, preserve both copies and let a human decide.</p>
+<p>Cut from the full version: the naive “write journal, then write disk” example. If asked why the commit record exists: a crash mid-journal-write leaves a partial transaction, and replaying it would write garbage. The commit marker is how recovery tells a complete transaction from a partial one.</p>
 <style type="text/css">
 span.MJX_Assistive_MathML {
 position:absolute!important;
@@ -1671,7 +1626,7 @@ overflow: hidden!important;
 display:block!important;
 }</style></aside>
 </section>
-<section id="section" class="slide level2" data-background-color="#6E404F">
+<section id="section-2" class="slide level2" data-background-color="#6E404F">
 <h2></h2>
 <div class="r-fit-text">
 <p>What isn’t clear?</p>

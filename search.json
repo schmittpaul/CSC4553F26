@@ -1,222 +1,5 @@
 [
   {
-    "objectID": "day23.html#admin",
-    "href": "day23.html#admin",
-    "title": "CSC 4553",
-    "section": "Admin",
-    "text": "Admin\n\nQuiz / Lab, as usual"
-  },
-  {
-    "objectID": "day23.html#questions-to-consider",
-    "href": "day23.html#questions-to-consider",
-    "title": "CSC 4553",
-    "section": "Questions to consider",
-    "text": "Questions to consider\n\nWhat information does an inode store, and why doesn’t it include the file name?\nWhy can’t we just use direct pointers for all files, and how do we solve the problem?"
-  },
-  {
-    "objectID": "day23.html#inodes-1",
-    "href": "day23.html#inodes-1",
-    "title": "CSC 4553",
-    "section": "Inodes",
-    "text": "Inodes\n\nEach inode tracks metadata about a file, including:\n\nPointers to data blocks associated with the file\nLink count (number of directory entries that point to this inode)\nPermissions, owner and group IDs, file size\nTimestamps (change, modification, access)\n(most things available from stat())\n\nDoes NOT contain the file name\n\nNames live in directory entries, so one inode can have many names (hard links)"
-  },
-  {
-    "objectID": "day23.html#inodes-contd",
-    "href": "day23.html#inodes-contd",
-    "title": "CSC 4553",
-    "section": "Inodes (cont’d)",
-    "text": "Inodes (cont’d)\n\nUsers see names; the OS works with inode numbers\nLet’s imagine inodes are 256 bytes, so we can store 80 in the example 20KB table"
-  },
-  {
-    "objectID": "day23.html#inodes-contd-1",
-    "href": "day23.html#inodes-contd-1",
-    "title": "CSC 4553",
-    "section": "Inodes (cont’d)",
-    "text": "Inodes (cont’d)\n\n\n\nWe use the inode to reference the file’s data blocks, which are separate from the inode itself\nHow should we track the data blocks for a file?\n\nOne option: direct pointers\n\nAny problems with this approach?"
-  },
-  {
-    "objectID": "day23.html#multi-level-pointers",
-    "href": "day23.html#multi-level-pointers",
-    "title": "CSC 4553",
-    "section": "Multi-level pointers",
-    "text": "Multi-level pointers\n\n\n\nDirect pointers alone limit file size. The ext2 fix: 15 pointers in the inode\n\n12 direct: point to data blocks\n1 single indirect: a block of pointers to data blocks\n1 double indirect: a block of pointers to single indirect blocks\n1 triple indirect: one more level\n\n4KB blocks, 32-bit (4-byte) block addresses\n\n\n\n\n\nThink: What is the largest file reachable using only direct pointers? Up through single, double, and triple indirect?\nDiscuss: The inode is already in memory. How many disk reads to read the byte at offset 10,000? At 5,000,000? At 5GB?\n\n\n\nTiming: ~2 min think, ~4 min pair, ~3 min share. Next slide is the answer key for the sizes.\nKey fact they need: a 4KB block holds 4096 / 4 = 1024 pointers.\nMax sizes:\n\nDirect: 12 * 4KB = 48KB\n\nsingle: (12 + 1024) * 4KB = 4144KB (~4MB)\n\n\ndouble: (12 + 1024 + 1024^2) * 4KB (~4GB)\n\n\ntriple: (12 + 1024 + 1024^2 + 1024^3) * 4KB (~4TB)\n\n\nDisk reads (count index blocks + the data block; inode already cached). Block ranges: direct 0-11, single 12-1035, double 1036-1,049,611, triple beyond.\n\nOffset 10,000: block 2 (10000 / 4096), direct, 1 read\nOffset 5,000,000: block 1220, in the double range, 3 reads (double block, single block, data)\nOffset 5GB (5 * 2^30): block 1,310,720, past 1,049,611, triple range, 4 reads\n\nFollow-up: “Is 4 reads per block a problem?” leads into the next slide (most files are small; caching the index blocks helps for sequential reads)."
-  },
-  {
-    "objectID": "day23.html#multi-level-pointers-answers",
-    "href": "day23.html#multi-level-pointers-answers",
-    "title": "CSC 4553",
-    "section": "Multi-level pointers: answers",
-    "text": "Multi-level pointers: answers\n\nDirect only: \\(12 * 4KB = 48KB\\)\nSingle indirect: \\((12 + 1024) * 4KB = 4144KB\\)\nDouble indirect: \\((12 + 1024 + 1024^2) * 4KB = \\sim4GB\\)\nTriple indirect: \\((12 + 1024 + 1024^2 + 1024^3) * 4KB = \\sim4TB\\)\nReads: offset 10,000 needs 1, offset 5,000,000 needs 3, offset 5GB needs 4"
-  },
-  {
-    "objectID": "day23.html#inodes-contd-2",
-    "href": "day23.html#inodes-contd-2",
-    "title": "CSC 4553",
-    "section": "Inodes (cont’d)",
-    "text": "Inodes (cont’d)\n\nMulti-level pointers support a wide range of file sizes with a fixed-size inode\n\nUsed by ext2, ext3, and others\n\nDownside: big files need up to 4 reads per data block (as you just computed). So why is this used?\n\nThe vast majority of files are small, so optimizing for that case is fine"
-  },
-  {
-    "objectID": "day23.html#section",
-    "href": "day23.html#section",
-    "title": "CSC 4553",
-    "section": "",
-    "text": "What isn’t clear?\nComments? Thoughts?"
-  },
-  {
-    "objectID": "day23.html#questions-to-consider-1",
-    "href": "day23.html#questions-to-consider-1",
-    "title": "CSC 4553",
-    "section": "Questions to consider",
-    "text": "Questions to consider\n\nWhat data structures can be used to implement directories, and what are the trade-offs of each?\nWhat are the trade-offs between contiguous, linked, and indexed data block allocation?\nWhat are the options for tracking free blocks, and when does each make sense?"
-  },
-  {
-    "objectID": "day23.html#directory-implementation",
-    "href": "day23.html#directory-implementation",
-    "title": "CSC 4553",
-    "section": "Directory implementation",
-    "text": "Directory implementation\n\nA directory is a file of &lt;name, inode&gt; entries; we need to search, add, delete, and rename\nSimplest structure: a linear list\n\nEasy to implement\nDownsides?\n\nLookups are O(n), and we hit directories on every path lookup. Any way to speed it up?\n\nCaching: many OSes cache recent directory info\nSorted lists / balanced trees: faster search, but keeping them sorted and balanced adds complexity"
-  },
-  {
-    "objectID": "day23.html#directory-implementation-contd",
-    "href": "day23.html#directory-implementation-contd",
-    "title": "CSC 4553",
-    "section": "Directory implementation (cont’d)",
-    "text": "Directory implementation (cont’d)\n\nHash table: hash the file name to find its entry\n\nPro: no more linear searching\nAny complications?\n\nCollisions are inevitable, so we need chaining or probing\nFixed size: past the limit, the table has to grow\n\nWhy not just use a giant hash table by default?\n\nSmall tables fit in hardware caches, and most directories are small"
-  },
-  {
-    "objectID": "day23.html#data-block-allocation",
-    "href": "day23.html#data-block-allocation",
-    "title": "CSC 4553",
-    "section": "Data block allocation",
-    "text": "Data block allocation\n\nWhere do a file’s blocks go? No single best answer\n\n\n\nContiguous\n\nPro: fast sequential, simple\nCon: external fragmentation, hard to grow\nExtents: runs of blocks\n\n\nLinked\n\nPro: no external fragmentation, easy to grow\nCon: slow random access; one bad pointer loses the rest\n\n\nIndexed\n\nIndex block of pointers to data blocks\nThe inode scheme from earlier"
-  },
-  {
-    "objectID": "day23.html#free-block-tracking",
-    "href": "day23.html#free-block-tracking",
-    "title": "CSC 4553",
-    "section": "Free block tracking",
-    "text": "Free block tracking\n\nBitmaps: one bit per block (0 = free, 1 = in-use)\n\nSpace-efficient (32MB for a 1TB drive at 4KB blocks), fast bitwise scanning\nUsed by ext2/3/4, NTFS\nCon: finding contiguous free blocks requires scanning\n\nModern large-scale file systems use extent trees (XFS, Btrfs) or B-trees (ZFS) that track runs of free blocks rather than individual ones"
-  },
-  {
-    "objectID": "day23.html#section-1",
-    "href": "day23.html#section-1",
-    "title": "CSC 4553",
-    "section": "",
-    "text": "What isn’t clear?\nComments? Thoughts?"
-  },
-  {
-    "objectID": "day23.html#questions-to-consider-2",
-    "href": "day23.html#questions-to-consider-2",
-    "title": "CSC 4553",
-    "section": "Questions to consider",
-    "text": "Questions to consider\n\nHow does Linux support many different file systems (ext4, FAT32, NTFS) on the same machine simultaneously?\nWhat does the kernel actually track when a process opens a file?\nHow do file descriptors relate to the kernel’s internal representation of open files?"
-  },
-  {
-    "objectID": "day23.html#vfs",
-    "href": "day23.html#vfs",
-    "title": "CSC 4553",
-    "section": "VFS",
-    "text": "VFS\n\nWe want to support many different file systems on the same system (FAT32, NTFS, ext3, ext4) — solution: Virtual File System (VFS), an OO abstraction created by Sun\nSystem call interface: APIs for user programs\nVFS: manages the namespace, keeps track of open files, reference counts, file system types, mount points, pathname traversal.\nFile system module: understands how the file system is implemented on the disk. Can fetch and store metadata and data for a file, get directory contents, create and delete files and directories\nBuffer cache: no understanding of the file system; takes read and write requests for blocks or parts of a block and caches frequently used blocks.\nDevice drivers: the components that actually know how to read and write data to the disk."
-  },
-  {
-    "objectID": "day23.html#vfs-contd",
-    "href": "day23.html#vfs-contd",
-    "title": "CSC 4553",
-    "section": "VFS (cont’d)",
-    "text": "VFS (cont’d)"
-  },
-  {
-    "objectID": "day23.html#file-descriptors",
-    "href": "day23.html#file-descriptors",
-    "title": "CSC 4553",
-    "section": "File descriptors",
-    "text": "File descriptors\n\nWhen a process calls open(), the OS returns a small non-negative integer: a file descriptor (fd)\nThe fd is just an index into the process’s per-process file descriptor table (stored in the PCB)\nThree fds are always pre-opened for every process:\n\n0 → stdin, 1 → stdout, 2 → stderr\n\nAll subsequent file syscalls take the fd as their first argument:\n\nread(fd, buf, n), write(fd, buf, n), close(fd), lseek(fd, offset, whence)\n\nWhy return an int instead of a pointer?\n\nSafety: the process can’t dereference or forge a kernel pointer\nThe kernel remains in control of the underlying state"
-  },
-  {
-    "objectID": "day23.html#open-file-table",
-    "href": "day23.html#open-file-table",
-    "title": "CSC 4553",
-    "section": "Open file table",
-    "text": "Open file table\n\nThe per-process fd table doesn’t hold file state directly — it points into a system-wide open file table\nEach entry in the open file table tracks:\n\nCurrent offset (position for the next read/write)\nAccess mode (read-only, write-only, read-write, append)\nReference count (how many fd table entries point here)\nPointer to the inode (the actual file metadata + data block pointers)\n\nWhy two separate tables?\n\nTwo processes independently open() the same file → two open file table entries → independent positions\nfork() copies the fd table, so parent and child share the same open file table entry → shared position and reference count incremented"
-  },
-  {
-    "objectID": "day23.html#three-table-model",
-    "href": "day23.html#three-table-model",
-    "title": "CSC 4553",
-    "section": "Three-table model",
-    "text": "Three-table model\n\nPer-process fd table (in PCB): small, just indices\nSystem-wide open file table: one entry per open() call\nSystem-wide inode table: one entry per file, regardless of how many times it’s open\nKey: the name of a file lives in a directory; the file itself is the inode"
-  },
-  {
-    "objectID": "day23.html#three-table-model-activity",
-    "href": "day23.html#three-table-model-activity",
-    "title": "CSC 4553",
-    "section": "Three-table model activity",
-    "text": "Three-table model activity\n\nProcess A opens /etc/passwd, then calls fork() to create Process B\nSeparately, Process C opens /etc/passwd on its own\nDraw the three-table model for all three processes\n\nWhat fd table, open file table, and inode table entries exist?\nWhich entries are shared between which processes?\nIf Process A reads 100 bytes, what happens to Process B’s file position? Process C’s?\n\n\n\nAnswer:\nfd tables: A and B each have fd=3 pointing to OFT entry #1. C has fd=3 pointing to OFT entry #2.\nOpen file table: two entries. - OFT #1 (shared by A and B): offset=0, refcount=2, → inode for /etc/passwd. fork() copies the fd table, so A and B point to the same OFT entry. - OFT #2 (C only): offset=0, refcount=1, → same inode.\nInode table: one entry for /etc/passwd. Both OFT entries point to it.\nConsequences: - A and B share OFT #1, so they share the file offset. If A reads 100 bytes, the offset advances to 100 — and B’s next read starts at byte 100. - C has its own OFT entry, so its offset is independent. A’s read does not affect C’s position.\nKey takeaway: fork() shares the open file table entry (shared position), but independent open() calls create separate entries (independent positions)."
-  },
-  {
-    "objectID": "day23.html#three-table-model-activity-contd",
-    "href": "day23.html#three-table-model-activity-contd",
-    "title": "CSC 4553",
-    "section": "Three-table model activity (cont’d)",
-    "text": "Three-table model activity (cont’d)\nProcess A                         Open File Table                    Inode Table\nFD table                           system-wide                       system-wide\n---------                         ----------------                  ------------\nfd 3 --------------------------\\\n                                \\\n                                 &gt; OFT entry #1  ----------------\\\n                                /  file position = 0              \\\nfd 3 --------------------------/   access mode = read              \\\n---------                            refcount = 2                   \\\nProcess B                                                             &gt; inode for /etc/passwd\nFD table                                                             /  metadata for the file\n                                                                    /\nProcess C                                                          /\nFD table                                                          /\n---------                         ----------------               /\nfd 3 ---------------------------&gt;  OFT entry #2  ---------------/\n                                   file position = 0\n                                   access mode = read\n                                   refcount = 1"
-  },
-  {
-    "objectID": "day23.html#three-table-model-activity-contd-1",
-    "href": "day23.html#three-table-model-activity-contd-1",
-    "title": "CSC 4553",
-    "section": "Three-table model activity (cont’d)",
-    "text": "Three-table model activity (cont’d)\nA fd 3 ----\\\n            &gt; OFT #1: file position = 100\nB fd 3 ----/\n\nC fd 3 ----&gt; OFT #2: file position = 0"
-  },
-  {
-    "objectID": "day23.html#vfs-four-key-abstractions",
-    "href": "day23.html#vfs-four-key-abstractions",
-    "title": "CSC 4553",
-    "section": "VFS: Four key abstractions",
-    "text": "VFS: Four key abstractions\n\nSuperblock: one per mounted file system; tracks the file system type, size, status, and other info\nInode: one per file; tracks file type, permissions, owner, size, pointers to data blocks, etc.\nDentry: one per directory entry; tracks the name and pointer to the inode\nFile: one per open file; tracks the current position, pointer to the inode, pointer to the dentry, etc."
-  },
-  {
-    "objectID": "day23.html#section-2",
-    "href": "day23.html#section-2",
-    "title": "CSC 4553",
-    "section": "",
-    "text": "What isn’t clear?\nComments? Thoughts?"
-  },
-  {
-    "objectID": "day23.html#questions-to-consider-3",
-    "href": "day23.html#questions-to-consider-3",
-    "title": "CSC 4553",
-    "section": "Questions to consider",
-    "text": "Questions to consider\n\nHow does the OS resolve a pathname like /home/prs/foo.txt into the actual file data on disk?\nWhy are path lookups expensive, and how does the OS mitigate this cost?\nHow does mounting allow different file system types to coexist in a single directory tree?"
-  },
-  {
-    "objectID": "day23.html#lookups",
-    "href": "day23.html#lookups",
-    "title": "CSC 4553",
-    "section": "Lookups",
-    "text": "Lookups\n\nWhere does the lookup start?\n\nAbsolute path: at the root inode (inode 2, found via the superblock)\nRelative path: at the process’s current working directory inode (stored in the PCB)\n\nEach path component costs two reads, one for the directory’s inode and one for its data block. Opening /home/prs/foo.txt:\n\ninode 2  (/)       -&gt; \"/\" dir block    -&gt; home    = inode 12\ninode 12 (home)    -&gt; \"home\" dir block -&gt; prs     = inode 40\ninode 40 (prs)     -&gt; \"prs\" dir block  -&gt; foo.txt = inode 57\ninode 57 (foo.txt) -&gt; file data blocks\n\nThat’s 7 reads before any file data, and it happens on every open()\nThe fix is the dentry cache in the VFS, which caches name → inode for each component. Opening the same path again never touches the disk\n\n\nAssumptions behind “7”: nothing cached (not even the root inode), each directory fits in one block, one read per inode. Inode numbers are made up.\nCaching is per component, not per path prefix. If only prs is cached, you still read the prs directory block to find foo.txt, plus foo.txt’s inode, so 2 reads instead of 7.\nIf asked about the trade-off: dentry cache memory competes with the page cache and process memory."
-  },
-  {
-    "objectID": "day23.html#mounting",
-    "href": "day23.html#mounting",
-    "title": "CSC 4553",
-    "section": "Mounting",
-    "text": "Mounting\n\nHow do we support multiple file systems on the same machine?\nWe can use the concept of mounting to attach different file systems to different points in the directory tree\nFor example, we might have an ext4 file system mounted at / and a FAT32 file system mounted at /mnt/usb\nWhen we access a file under /mnt/usb, the VFS will route the request to the appropriate file system module based on the mount point and the path being accessed"
-  },
-  {
-    "objectID": "day23.html#mounting-contd",
-    "href": "day23.html#mounting-contd",
-    "title": "CSC 4553",
-    "section": "Mounting (cont’d)",
-    "text": "Mounting (cont’d)\n\nVFS handles the interface for lookups\nWhen a file system is mounted, it registers itself with the VFS\n\nIn Linux: function pointers associated with common IO operations: e.g. read(), write(), lookup()\n\nVFS has in-memory objects for each of the on-disk structures\n\nsuperblock\nstruct inode for each open inode\ndentry object, for cached directory entries\n\nThese abstractions allow many file system implementations to coexist in the same namespace"
-  },
-  {
-    "objectID": "day23.html#section-3",
-    "href": "day23.html#section-3",
-    "title": "CSC 4553",
-    "section": "",
-    "text": "What isn’t clear?\nComments? Thoughts?"
-  },
-  {
     "objectID": "day24.html#admin",
     "href": "day24.html#admin",
     "title": "CSC 4553",
@@ -224,95 +7,53 @@
     "text": "Admin\n\nQuiz / Lab, as usual"
   },
   {
+    "objectID": "day24.html#lookups",
+    "href": "day24.html#lookups",
+    "title": "CSC 4553",
+    "section": "Lookups",
+    "text": "Lookups\n\nWhere does the lookup start?\n\nAbsolute path: at the root inode (always inode 2; the superblock tells you where the inode table is)\nRelative path: at the process’s current working directory inode (stored in the PCB)\n\nEach path component costs two reads, one for the directory’s inode and one for its data block. Opening /home/prs/foo.txt:\n\ninode 2  (/)       -&gt; \"/\" dir block    -&gt; home    = inode 12\ninode 12 (home)    -&gt; \"home\" dir block -&gt; prs     = inode 40\ninode 40 (prs)     -&gt; \"prs\" dir block  -&gt; foo.txt = inode 57\ninode 57 (foo.txt) -&gt; file data blocks\n\nThat’s 7 reads before any file data, and it happens on every open()\nThe fix is the dentry cache in the VFS, which caches name → inode for each component. Opening the same path again never touches the disk\n\n\nAssumptions behind “7”: nothing cached (not even the root inode), each directory fits in one block, one read per inode. Inode numbers are made up.\nCaching is per component, not per path prefix. If only prs is cached, you still read the prs directory block to find foo.txt, plus foo.txt’s inode, so 2 reads instead of 7."
+  },
+  {
+    "objectID": "day24.html#mounting",
+    "href": "day24.html#mounting",
+    "title": "CSC 4553",
+    "section": "Mounting",
+    "text": "Mounting\n\nMounting attaches a whole file system at a directory (the mount point) in the existing tree\n\ne.g., ext4 at / and FAT32 at /mnt/usb\n\nEach file system type registers its operations (read(), write(), lookup()) with the VFS\nWhen a lookup reaches a mount point, the VFS continues from the mounted file system’s root inode, using that file system’s operations\nResult: many file system implementations, one namespace"
+  },
+  {
+    "objectID": "day24.html#section",
+    "href": "day24.html#section",
+    "title": "CSC 4553",
+    "section": "",
+    "text": "What isn’t clear?\nComments? Thoughts?"
+  },
+  {
     "objectID": "day24.html#questions-to-consider",
     "href": "day24.html#questions-to-consider",
     "title": "CSC 4553",
     "section": "Questions to consider",
-    "text": "Questions to consider\n\nWhat can go wrong when a crash interrupts a multi-step file system operation like appending to a file?\nHow does fsck detect and repair file system inconsistencies, and what are its limitations?\nHow does journaling maintain consistency across crashes, and what ordering guarantees matter?\nWhat is the difference between ordered and journal modes?"
+    "text": "Questions to consider\n\nIf the superblock is destroyed, how does anything else on the disk get found?\nWhere does ext2 keep backup copies of the superblock, and why not in every group?\nWhen a file is deleted, what is actually erased, and what is still on disk?"
   },
   {
-    "objectID": "day24.html#consistency",
-    "href": "day24.html#consistency",
+    "objectID": "day24.html#when-metadata-gets-damaged",
+    "href": "day24.html#when-metadata-gets-damaged",
     "title": "CSC 4553",
-    "section": "Consistency",
-    "text": "Consistency\n\nMachines can crash / reboot unexpectedly.\nExample: bitmap + inode + data block. Append operation results in three writes\n\nWhat outcomes are possible from a crash?"
-  },
-  {
-    "objectID": "day24.html#consistency-contd",
-    "href": "day24.html#consistency-contd",
-    "title": "CSC 4553",
-    "section": "Consistency (cont’d)",
-    "text": "Consistency (cont’d)\n\nOne operation succeeds\n\nJust inode is updated\n\nPointing to garbage\nInconsistent with bitmap\n\nJust the bitmap is updated\n\nInconsistent with inode\nIf we do nothing, we have a space leak\n\nJust the data block is written (no inconsistency for FS, still bad)"
-  },
-  {
-    "objectID": "day24.html#consistency-contd-1",
-    "href": "day24.html#consistency-contd-1",
-    "title": "CSC 4553",
-    "section": "Consistency (cont’d)",
-    "text": "Consistency (cont’d)\n\nTwo operations succeed\n\nInode and data, not bitmap\n\nInconsistent FS\n\nBitmap and data, not inode\n\nInconsistent and we have no idea who (inode) owns the data\n\nBitmap + inode done, not data\n\nBig problem. FS is consistent, but data is garbage"
-  },
-  {
-    "objectID": "day24.html#consistency-contd-2",
-    "href": "day24.html#consistency-contd-2",
-    "title": "CSC 4553",
-    "section": "Consistency (cont’d)",
-    "text": "Consistency (cont’d)\n\nWhat should we do?\nAtomicity across multiple disk writes isn’t guaranteed: a crash between writes leaves the FS in a partial state\nWe can allow things to fail, and try to recover from inconsistencies after the fact\nWe can use a journal"
-  },
-  {
-    "objectID": "day24.html#consistency-checking",
-    "href": "day24.html#consistency-checking",
-    "title": "CSC 4553",
-    "section": "Consistency checking",
-    "text": "Consistency checking\n\nfsck: file system consistency check. Uses up to six passes:\n\nPass 1: scan superblock and all inodes\n\nfor each inode, ensure metadata makes sense (valid permissions, sensible/valid block numbers)\n\nPass 2 & 3: check directories\n\nDo . and .. create a cycle-less namespace?\nOrphaned directories are placed in lost+found\n\nPass 4: Check ref counts\nPass 5: check bitmaps\n\nDo the in-use bitmaps match the current inode, block state?\n\nPass 6: check sectors (optional)"
-  },
-  {
-    "objectID": "day24.html#consistency-checking-contd",
-    "href": "day24.html#consistency-checking-contd",
-    "title": "CSC 4553",
-    "section": "Consistency checking (cont’d)",
-    "text": "Consistency checking (cont’d)\n\nfsck is a powerful tool, but\n\nIt requires the file system to be unmounted, which can lead to downtime\nThis is a massive operation, can take hours… Should we really take this extreme approach for a potentially small issue?\nIt doesn’t fix all problems (bitmap and inode are consistent but point to garbage)\nAllows things to break then tries to repair\n\nThere has to be a better way to maintain consistency in the first place, which leads us to journaling"
-  },
-  {
-    "objectID": "day24.html#journaling",
-    "href": "day24.html#journaling",
-    "title": "CSC 4553",
-    "section": "Journaling",
-    "text": "Journaling\n\nLike any hard systems problem, we’ll steal ideas from others (in this case databases)\nThe idea is to write an operation’s intent to a journal before performing the actual operation\nIf the system crashes, we can replay the journal to complete any operations that were in-flight\nJournaling can be implemented in different ways:\n\nOrdered mode: only journal metadata changes (e.g., inode updates, bitmap changes)\nJournal mode: both metadata and data are written to the journal"
-  },
-  {
-    "objectID": "day24.html#ext3-journaling",
-    "href": "day24.html#ext3-journaling",
-    "title": "CSC 4553",
-    "section": "Ext3 journaling",
-    "text": "Ext3 journaling\n\nTransaction begin and end markers in the journal, plus actual data to be written\nNaive order of operations:\n\nWrite journal entry\nWrite to disk\n\nWhat happens if the system crashes in the middle of the journal write (say, Db is not written)?\n\nCould write garbage when replaying the transaction upon boot\nNow what?"
-  },
-  {
-    "objectID": "day24.html#ext3-journaling-contd",
-    "href": "day24.html#ext3-journaling-contd",
-    "title": "CSC 4553",
-    "section": "Ext3 journaling (cont’d)",
-    "text": "Ext3 journaling (cont’d)\n\nExt3 uses ordered mode journaling, which means that only metadata changes are journaled, and data blocks are written directly to their final location on disk\n\nWe have to be careful about the order of operations to maintain consistency\n\nWe need to break the transaction into multiple steps, and write them in a specific order to ensure consistency\n\nWrite data blocks to their final disk location (never to the journal)\nWrite metadata blocks to the journal\nWrite transaction end marker to journal (MUST be last, known as a transaction commit)\nWrite (checkpoint) metadata blocks to their final disk location\n\nThe key invariant: data is on disk before the journal commit that makes the new metadata visible"
-  },
-  {
-    "objectID": "day24.html#questions-to-consider-1",
-    "href": "day24.html#questions-to-consider-1",
-    "title": "CSC 4553",
-    "section": "Questions to consider",
-    "text": "Questions to consider\n\nIf the superblock is destroyed, how does anything else on the disk get found?\nWhere does ext2 keep backup copies of the superblock, and why not in every group?\nWhen a file is deleted, what is actually erased, and what is still on disk?\nWhen two pieces of metadata disagree, which one do you trust?"
-  },
-  {
-    "objectID": "day24.html#when-journaling-isnt-enough",
-    "href": "day24.html#when-journaling-isnt-enough",
-    "title": "CSC 4553",
-    "section": "When journaling isn’t enough",
-    "text": "When journaling isn’t enough\n\nJournaling protects against a crash in the middle of an update\nIt does not protect against:\n\nA bad sector, or a bug, that overwrites metadata\nA user who runs rm on the wrong file\nDamage to the structures the journal itself depends on\n\nThe superblock is the worst case: it records the block size, blocks per group, and inodes per group\n\nWithout those numbers you can’t find a single inode, bitmap, or directory\nOne bad 1 KB region and the whole disk is unreadable"
+    "section": "When metadata gets damaged",
+    "text": "When metadata gets damaged\n\nThings that can wreck a file system’s metadata:\n\nA bad sector, or a bug, that overwrites metadata\nA user who runs rm on the wrong file\nA crash in the middle of an update (more on this at the end)\n\nThe superblock is the worst case: it records the block size, blocks per group, and inodes per group\n\nWithout those numbers you can’t find a single inode, bitmap, or directory\nOne bad 1 KB region and the whole disk is unreadable"
   },
   {
     "objectID": "day24.html#backup-superblocks",
     "href": "day24.html#backup-superblocks",
     "title": "CSC 4553",
     "section": "Backup superblocks",
-    "text": "Backup superblocks\n\next2/3/4 divide the disk into block groups, each with its own bitmaps, inodes, and data blocks\next2/3/4 keep copies of the superblock (and group descriptors) in other block groups\nThe primary always sits at byte offset 1024, no matter the block size\nA copy in group g sits at the start of that group:\n\nblock = s_first_data_block + g × s_blocks_per_group\ns_first_data_block is 1 for 1 KB blocks, 0 for larger blocks\n\nHow do you know it’s a superblock? Check the magic number: 0xEF53 at offset 56"
+    "text": "Backup superblocks\n\next2/3/4 divide the disk into block groups, each with its own bitmaps, inodes, and data blocks\next2/3/4 keep copies of the superblock (and group descriptors) in other block groups\nThe primary always sits at byte offset 1024, no matter the block size: the first 1024 bytes are reserved for a boot loader\nEach backup sits in the first block of its group\nHow do you know it’s a superblock? Check the magic number: 0xEF53 at offset 56"
+  },
+  {
+    "objectID": "day24.html#where-does-group-0-start",
+    "href": "day24.html#where-does-group-0-start",
+    "title": "CSC 4553",
+    "section": "Where does group 0 start?",
+    "text": "Where does group 0 start?\n1 KB blocks:  [ blk 0: boot ][ blk 1: superblock ][ ... ]   group 1 starts at blk 8193\n                 not in any    ^ group 0 starts here\n                 group\n\n4 KB blocks:  [ blk 0: boot + superblock + unused ][ ... ]   group 1 starts at blk 32768\n                ^ group 0 starts here\n\n1 KB blocks: block 0 is only the boot area, so group 0 starts at block 1\nLarger blocks: the superblock fits inside block 0, so group 0 starts at block 0\nThe superblock records which: s_first_data_block. Then group g starts at\n\nblock = s_first_data_block + g × s_blocks_per_group"
   },
   {
     "objectID": "day24.html#which-groups-get-a-backup",
@@ -326,35 +67,35 @@
     "href": "day24.html#activity-find-the-backups",
     "title": "CSC 4553",
     "section": "Activity: find the backups",
-    "text": "Activity: find the backups\n\nA file system has 1 KB blocks, 8192 blocks per group, and 10 groups, with sparse_super\n\nWhich groups hold a superblock copy?\nAt which block number does each copy start?\n\nWhat would change with 4 KB blocks and 32768 blocks per group?"
+    "text": "Activity: find the backups\n\nA file system has 1 KB blocks, 8192 blocks per group, and 10 groups, with sparse_super\n\nWhich groups hold a superblock copy?\nAt which block number does each copy start?"
   },
   {
     "objectID": "day24.html#activity-find-the-backups-contd",
     "href": "day24.html#activity-find-the-backups-contd",
     "title": "CSC 4553",
     "section": "Activity: find the backups (cont’d)",
-    "text": "Activity: find the backups (cont’d)\n\nGroups 0, 1, 3, 5, 7, 9\nWith 1 KB blocks, s_first_data_block = 1:\n\nPrimary: block 1 (byte 1024)\nBackups: 8193, 24577, 40961, 57345, 73729\n\nWith 4 KB blocks, s_first_data_block = 0:\n\nPrimary is still at byte 1024, which is inside block 0\nBackups: 32768, 98304, 163840, …"
+    "text": "Activity: find the backups (cont’d)\n\nGroups 0, 1, 3, 5, 7, 9\n1 KB blocks, so s_first_data_block = 1, and each copy is at 1 + g × 8192:\n\nPrimary: block 1 (byte 1024)\nBackups: 8193, 24577, 40961, 57345, 73729\n\nCheck: dumpe2fs on a file system with this geometry lists exactly these blocks"
   },
   {
     "objectID": "day24.html#finding-backups-with-the-tools",
     "href": "day24.html#finding-backups-with-the-tools",
     "title": "CSC 4553",
     "section": "Finding backups with the tools",
-    "text": "Finding backups with the tools\n\nmke2fs -n runs a dry run and prints where the backups would be. It must use the same options as the original mkfs\ndumpe2fs reads them straight from the disk if it can read the primary:\n\n$ dumpe2fs disk.img | grep -i superblock\n  Primary superblock at 1, Group descriptors at 2-2\n  Backup superblock at 8193, Group descriptors at 8194-8194\n  ...\n\ne2fsck and debugfs can be told to use a backup:\n\n$ e2fsck -b 8193 -B 1024 disk.img\n$ debugfs -s 8193 -b 1024 disk.img"
+    "text": "Finding backups with the tools\n\nmke2fs -n runs a dry run and prints where the backups would be. It must use the same options as the original mkfs\ndumpe2fs reads them straight from the disk if it can read the primary:\n\n$ dumpe2fs disk.img | grep -i superblock\n  Primary superblock at 1, Group descriptors at 2-2\n  Backup superblock at 8193, Group descriptors at 8194-8194\n  ...\n\nIf the primary is damaged, every tool can be told to use a backup:\n\n$ dumpe2fs -o superblock=8193 -o blocksize=1024 disk.img\n$ e2fsck -b 8193 -B 1024 disk.img    # the checker/repair tool; more at the end\n$ debugfs -s 8193 -b 1024 disk.img"
   },
   {
     "objectID": "day24.html#backups-are-stale",
     "href": "day24.html#backups-are-stale",
     "title": "CSC 4553",
     "section": "Backups are stale",
-    "text": "Backups are stale\n\nCopies are written by mkfs, and later by tools like e2fsck, tune2fs, and resize2fs\nThey are not updated on every write, which would multiply the cost of every allocation\nSo, a backup’s free-block and free-inode counts are out of date\n\nThe fields you need to find things (block size, blocks per group, inodes per group) never change\nThe counts can be recomputed from the bitmaps, which is exactly what fsck does\n\nAfter recovering from a backup, e2fsck rewrites the primary from it"
+    "text": "Backups are stale\n\nCopies are written by mkfs, and later only by maintenance tools like tune2fs and resize2fs\nThey are not updated on every write, which would multiply the cost of every allocation\nSo, a backup’s free-block and free-inode counts are out of date\n\nThe fields you need to find things (block size, blocks per group, inodes per group) never change\nThe counts can be recomputed by counting the set bits in the bitmaps\n\nOnce the file system is readable again, e2fsck can rewrite the primary from the backup"
   },
   {
     "objectID": "day24.html#deleted-is-not-erased",
     "href": "day24.html#deleted-is-not-erased",
     "title": "CSC 4553",
     "section": "Deleted is not erased",
-    "text": "Deleted is not erased\n\nWhat rm does on ext2:\n\nRemoves the directory entry\nClears the inode’s bit in the inode bitmap, and sets its deletion time\nClears the data blocks’ bits in the block bitmap\n\nWhat it doesn’t do: zero the inode’s block pointers, or touch the data blocks\nUntil something reuses those blocks, the contents are still there\nThe filename is gone for good: it lived in the directory entry, not the inode"
+    "text": "Deleted is not erased\n\nWhat rm does on ext2:\n\nRemoves the directory entry\nClears the inode’s bit in the inode bitmap, and sets its deletion time\nClears the data blocks’ bits in the block bitmap\n\nWhat it doesn’t do: zero the inode’s block pointers, or touch the data blocks\nUntil something reuses those blocks, the contents are still there\nThe filename lived in the directory entry, not the inode. Removing an entry either merges its space into the entry before it, or sets its inode field to 0. Either way the name bytes stay until that space is reused, which is why ls -d can still show it"
   },
   {
     "objectID": "day24.html#debugfs-a-file-system-debugger",
@@ -368,25 +109,53 @@
     "href": "day24.html#a-recovery-session",
     "title": "CSC 4553",
     "section": "A recovery session",
-    "text": "A recovery session\n$ debugfs -c disk.img\ndebugfs:  lsdel\n Inode  Owner  Mode    Size      Blocks   Time deleted\n    14   1000 100644  48213    48/   48  Tue Nov 17 10:02:11 2026\ndebugfs:  stat &lt;14&gt;          # sanity-check size and block pointers\ndebugfs:  dump &lt;14&gt; recovered\n$ file recovered\nrecovered: PNG image data, 640 x 480, 8-bit/color RGBA, non-interlaced\n$ mv recovered recovered.png\n\nNo name, no extension: identify it by its magic number, the fixed signature at the start of most file formats"
+    "text": "A recovery session\n$ debugfs -c disk.img\ndebugfs:  lsdel\n Inode  Owner  Mode    Size      Blocks   Time deleted\n    14   1000 100644  48213    49/   49  Tue Nov 17 10:02:11 2026\ndebugfs:  stat &lt;14&gt;          # sanity-check size and block pointers\ndebugfs:  dump &lt;14&gt; recovered\n$ file recovered\nrecovered: PNG image data, 640 x 480, 8-bit/color RGBA, non-interlaced\n$ mv recovered recovered.png\n\nNo name, no extension: identify it by its magic number, the fixed signature at the start of most file formats"
   },
   {
-    "objectID": "day24.html#why-this-is-harder-on-ext3ext4",
-    "href": "day24.html#why-this-is-harder-on-ext3ext4",
+    "objectID": "day24.html#section-1",
+    "href": "day24.html#section-1",
     "title": "CSC 4553",
-    "section": "Why this is harder on ext3/ext4",
-    "text": "Why this is harder on ext3/ext4\n\nOn delete, ext3 zeroes the inode’s block pointers, and ext4 clears its extent tree\n\nThe data is still on disk, but nothing says where it is\n\nRecovery tools fall back on:\n\nOld copies of the inode still in the journal (extundelete)\nCarving: scan raw blocks for magic numbers, with no file system metadata at all (photorec)\n\nTakeaway: the moment you notice a deletion, stop writing to that disk. Every write may reuse a block you need"
+    "section": "",
+    "text": "What isn’t clear?\nComments? Thoughts?"
   },
   {
-    "objectID": "day24.html#activity-who-do-you-trust",
-    "href": "day24.html#activity-who-do-you-trust",
+    "objectID": "day24.html#questions-to-consider-1",
+    "href": "day24.html#questions-to-consider-1",
     "title": "CSC 4553",
-    "section": "Activity: who do you trust?",
-    "text": "Activity: who do you trust?\n\nA file has a valid directory entry and a valid inode with sensible block pointers\nBut its bit in the inode bitmap says the inode is free\n\nWhich piece of metadata is most likely wrong? Why?\nWhat happens if you trust the bitmap and do nothing?\nWhat does fsck Pass 5 do here?\n\nA data block is claimed by two different inodes. Now what?\n\n\nWhich is most likely wrong? The bitmap.\n\nThe directory entry and the inode are two separate pieces of evidence, and they agree: the entry names the inode, and the inode looks live (sensible mode, link count ≥ 1, no deletion time, valid block pointers).\nThe bitmap is a summary. It records nothing that can’t be recomputed from the inodes, so when it disagrees with them, it’s the one that’s out of date.\nA crash between the inode write and the bitmap write produces exactly this state.\n\nTrust the bitmap and do nothing? The next file created can be given this inode number. Its inode overwrites ours, and the old directory entry now points at the new file. The original contents are lost, and two names share one inode that has a link count of 1. If the block bitmap is also wrong, the data blocks get reused the same way. Trusting the bitmap turns a harmless bookkeeping error into data loss.\nfsck Pass 5: It rebuilds the bitmaps from what Passes 1–4 found in use, and reports something like Inode bitmap differences: +14. Then it sets the bit and fixes the free counts. It trusts the inodes and directories over the bitmap.\nBlock claimed by two inodes: No metadata says which one is right, so there’s no good automatic answer. e2fsck handles this in Passes 1B–1D. It offers to clone the shared blocks, giving each inode its own copy, so neither file loses data, but at least one of them now contains the wrong bytes. A person has to check the contents (the file type, whether it opens, which file is newer) and decide.\nTakeaway: Trust redundant evidence that agrees over a single summary structure. When there isn’t any, preserve both copies and let a human decide."
+    "section": "Questions to consider",
+    "text": "Questions to consider\n\nWhat can go wrong when a crash interrupts a multi-step file system operation like appending to a file?\nHow does fsck detect and repair file system inconsistencies, and what are its limitations?\nHow does journaling maintain consistency across crashes, and what ordering guarantees matter?"
   },
   {
-    "objectID": "day24.html#section",
-    "href": "day24.html#section",
+    "objectID": "day24.html#consistency",
+    "href": "day24.html#consistency",
+    "title": "CSC 4553",
+    "section": "Consistency",
+    "text": "Consistency\n\nMachines can crash / reboot unexpectedly\nExample: appending a block to a file takes three writes: bitmap, inode, data block\nThe disk can’t make all three atomic. What outcomes are possible from a crash?"
+  },
+  {
+    "objectID": "day24.html#what-a-crash-can-leave-behind",
+    "href": "day24.html#what-a-crash-can-leave-behind",
+    "title": "CSC 4553",
+    "section": "What a crash can leave behind",
+    "text": "What a crash can leave behind\n\n\n\n\n\n\n\nWrites that finished\nResult\n\n\n\n\nInode only\nInode points at garbage; disagrees with bitmap\n\n\nBitmap only\nBlock marked used, nobody owns it: space leak\n\n\nData only\nFS is consistent, the write is just lost\n\n\nInode + data\nDisagrees with bitmap; block could be handed out again\n\n\nBitmap + data\nBlock used, no idea which inode owns it\n\n\nBitmap + inode\nFS is consistent, but the file contains garbage\n\n\n\n\nTwo strategies: repair after the fact (fsck), or prevent it (journaling)"
+  },
+  {
+    "objectID": "day24.html#consistency-checking-fsck",
+    "href": "day24.html#consistency-checking-fsck",
+    "title": "CSC 4553",
+    "section": "Consistency checking: fsck",
+    "text": "Consistency checking: fsck\n\nScans every piece of metadata and repairs what disagrees\n\nPass 1: superblock and every inode (sane mode, valid block numbers?)\nPass 2–3: directories (./.. form a tree? orphans go to lost+found)\nPass 4: link counts\nPass 5: rebuild the bitmaps and compare\n\nLimitations\n\nFS must be unmounted, and a full scan can take hours\nCan’t catch the bitmap + inode case: everything agrees, the data is just wrong"
+  },
+  {
+    "objectID": "day24.html#journaling",
+    "href": "day24.html#journaling",
+    "title": "CSC 4553",
+    "section": "Journaling",
+    "text": "Journaling\n\nBorrowed from databases: write the operation’s intent to a journal first\nJournal mode: metadata and data go through the journal (safest, every block written twice)\nOrdered mode (ext3 default): only metadata is journaled, so write order matters:\n\nWrite data blocks to their final location\nWrite metadata blocks to the journal\nWrite the commit record (must be last)\nCheckpoint: write metadata to its final location\n\nAfter a crash, replay every committed transaction; ignore any without a commit record\nKey invariant: data is on disk before the commit that makes the new metadata visible\n\n\nCut from the full version: the naive “write journal, then write disk” example. If asked why the commit record exists: a crash mid-journal-write leaves a partial transaction, and replaying it would write garbage. The commit marker is how recovery tells a complete transaction from a partial one."
+  },
+  {
+    "objectID": "day24.html#section-2",
+    "href": "day24.html#section-2",
     "title": "CSC 4553",
     "section": "",
     "text": "What isn’t clear?\nComments? Thoughts?"
