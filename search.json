@@ -1,161 +1,133 @@
 [
   {
-    "objectID": "day24.html#admin",
-    "href": "day24.html#admin",
+    "objectID": "day25.html#admin",
+    "href": "day25.html#admin",
     "title": "CSC 4553",
     "section": "Admin",
     "text": "Admin\n\nQuiz / Lab, as usual"
   },
   {
-    "objectID": "day24.html#lookups",
-    "href": "day24.html#lookups",
+    "objectID": "day25.html#questions-to-consider",
+    "href": "day25.html#questions-to-consider",
     "title": "CSC 4553",
-    "section": "Lookups",
-    "text": "Lookups\n\nWhere does the lookup start?\n\nAbsolute path: at the root inode (always inode 2; the superblock tells you where the inode table is)\nRelative path: at the process’s current working directory inode (stored in the PCB)\n\nEach path component costs two reads, one for the directory’s inode and one for its data block. Opening /home/prs/foo.txt:\n\ninode 2  (/)       -&gt; \"/\" dir block    -&gt; home    = inode 12\ninode 12 (home)    -&gt; \"home\" dir block -&gt; prs     = inode 40\ninode 40 (prs)     -&gt; \"prs\" dir block  -&gt; foo.txt = inode 57\ninode 57 (foo.txt) -&gt; file data blocks\n\nThat’s 7 reads before any file data, and it happens on every open()\nThe fix is the dentry cache in the VFS, which caches name → inode for each component. Opening the same path again never touches the disk\n\n\nAssumptions behind “7”: nothing cached (not even the root inode), each directory fits in one block, one read per inode. Inode numbers are made up.\nCaching is per component, not per path prefix. If only prs is cached, you still read the prs directory block to find foo.txt, plus foo.txt’s inode, so 2 reads instead of 7."
+    "section": "Questions to consider",
+    "text": "Questions to consider\n\nWhat are the three components of HDD access time, and which dominates?\nWhy is random I/O on an HDD orders of magnitude slower than sequential I/O?"
   },
   {
-    "objectID": "day24.html#mounting",
-    "href": "day24.html#mounting",
+    "objectID": "day25.html#hdds",
+    "href": "day25.html#hdds",
     "title": "CSC 4553",
-    "section": "Mounting",
-    "text": "Mounting\n\nMounting attaches a whole file system at a directory (the mount point) in the existing tree\n\ne.g., ext4 at / and FAT32 at /mnt/usb\n\nEach file system type registers its operations (read(), write(), lookup()) with the VFS\nWhen a lookup reaches a mount point, the VFS continues from the mounted file system’s root inode, using that file system’s operations\nResult: many file system implementations, one namespace"
+    "section": "HDDs",
+    "text": "HDDs\n\n\n\n\nStill around: far cheaper per TB than SSDs, for bulk and cold storage\nSector: smallest unit of I/O (512 B or 4 KB); track: one ring of sectors\nThree costs for every request:\n\nSeek: move the arm to the correct track (a few ms)\nRotation: wait for the sector to spin under the head\n\n7200 RPM → 8.33 ms per rotation → avg ½ rotation = 4.17 ms\n\nTransfer: read/write the bits as they pass\n\nWhich is most costly?\n\n\n\n\n\n\n\n\nAsk the room which cost dominates before revealing the next slide. Most guess transfer. Answer: for small random I/O, seek and rotation dominate by orders of magnitude; transfer only matters for large sequential reads.\nSeek has three phases: accelerate the arm, coast, then settle onto the track. Settling alone can take about a millisecond, so even a short seek isn’t free.\nRotation: 60 s / 7200 = 8.33 ms per revolution. On average the sector you want is half a revolution away. Faster RPM (10K/15K) means lower rotational latency, which is why those drives were used for databases (now mostly replaced by SSDs)."
   },
   {
-    "objectID": "day24.html#section",
-    "href": "day24.html#section",
+    "objectID": "day25.html#do-the-math",
+    "href": "day25.html#do-the-math",
+    "title": "CSC 4553",
+    "section": "Do the math",
+    "text": "Do the math\n\n7200 RPM drive, 4 ms average seek, 150 MB/s transfer rate\nRead one random 4 KB block. How long? What’s the effective throughput?\nNow read 100 MB sequentially. How long?\n\n\n\nRandom 4 KB: 4 + 4.17 + 0.03 ≈ 8.2 ms → about 0.5 MB/s\nSequential 100 MB: 4 + 4.17 + 667 ≈ 675 ms → about 148 MB/s\nSame drive, ~300x difference: seek and rotation dominate small I/O\n\n\n\nGive them 2-3 minutes in pairs.\nRandom 4 KB: seek 4 ms + rotation 4.17 ms + transfer (4 KB / 150 MB/s = 0.027 ms) = about 8.2 ms. Throughput = 4 KB / 8.2 ms = about 0.5 MB/s.\nSequential 100 MB: pay seek and rotation once (8.17 ms), then transfer 100/150 s = 667 ms. Total about 675 ms, effective ~148 MB/s.\nSame drive, ~300x difference. This single fact drives a lot of OS design: block groups in ext4 (keep a file’s blocks near its inode), write batching in the page cache, and disk scheduling. Ask: “Which day-22/23 design choices were really about avoiding seeks?”"
+  },
+  {
+    "objectID": "day25.html#the-drive-hides-its-geometry",
+    "href": "day25.html#the-drive-hides-its-geometry",
+    "title": "CSC 4553",
+    "section": "The drive hides its geometry",
+    "text": "The drive hides its geometry\n\n\n\nThe drive presents a linear array of logical blocks (LBAs 0 … N-1)\nFirmware maps LBAs to physical locations and hides the details: track skew, more sectors on outer tracks, bad sectors remapped to spares\nThe OS keeps one rule of thumb: nearby LBAs are probably close on disk\n\nSequential is fast, random is slow\n\n\n\n\n\n\n\n\nThese details are real, but the drive’s firmware handles them and the OS can’t see them.\n\nSkew: after finishing a track, switching to the next one takes time; sectors are offset so the next logical sector arrives just as the head is ready.\nZones: outer tracks are longer, so they hold more sectors. Low LBAs (outer edge) are faster for sequential transfer, sometimes ~2x.\nDefects: the drive keeps spare sectors and silently remaps bad ones.\n\nEverything in disk scheduling relies on the one assumption the OS keeps: LBAs that are numerically close are physically close."
+  },
+  {
+    "objectID": "day25.html#section",
+    "href": "day25.html#section",
     "title": "CSC 4553",
     "section": "",
     "text": "What isn’t clear?\nComments? Thoughts?"
   },
   {
-    "objectID": "day24.html#questions-to-consider",
-    "href": "day24.html#questions-to-consider",
+    "objectID": "day25.html#questions-to-consider-1",
+    "href": "day25.html#questions-to-consider-1",
     "title": "CSC 4553",
     "section": "Questions to consider",
-    "text": "Questions to consider\n\nIf the superblock is destroyed, how does anything else on the disk get found?\nWhere does ext2 keep backup copies of the superblock, and why not in every group?\nWhen a file is deleted, what is actually erased, and what is still on disk?"
+    "text": "Questions to consider\n\nHow does the CPU send a command to a device and learn that it finished?\nWhen is polling a better choice than interrupts?\nWhat problem does DMA solve?\nWhat layers does a read() pass through before it reaches hardware?"
   },
   {
-    "objectID": "day24.html#when-metadata-gets-damaged",
-    "href": "day24.html#when-metadata-gets-damaged",
+    "objectID": "day25.html#a-canonical-device",
+    "href": "day25.html#a-canonical-device",
     "title": "CSC 4553",
-    "section": "When metadata gets damaged",
-    "text": "When metadata gets damaged\n\nThings that can wreck a file system’s metadata:\n\nA bad sector, or a bug, that overwrites metadata\nA user who runs rm on the wrong file\nA crash in the middle of an update (more on this at the end)\n\nThe superblock is the worst case: it records the block size, blocks per group, and inodes per group\n\nWithout those numbers you can’t find a single inode, bitmap, or directory\nOne bad 1 KB region and the whole disk is unreadable"
+    "section": "A canonical device",
+    "text": "A canonical device\n\nEvery device exposes an interface of a few registers:\n\nStatus: busy? done? error?\nCommand: what to do\nData: bytes to move in or out\n\nBehind the interface: the device’s own microcontroller, memory, firmware\nThe CPU reaches registers via port I/O (privileged in/out instructions) or memory-mapped I/O (registers appear at physical addresses)\n\n\nBig picture: a device is a little computer of its own. The OS’s job is to talk to it through a narrow interface.\nThe three-register model is a simplification (from OSTEP ch. 36), but old IDE controllers look almost exactly like this. Modern NVMe uses queues in memory plus “doorbell” registers, but the idea is the same.\n\nPort I/O: separate address space, special instructions (x86 in/out). Legacy.\nMMIO: device registers mapped into the physical address space. A store to that address goes to the device, not RAM. Dominant today.\n\nWhy kernel only? A process that could write device registers could tell the disk to overwrite any block, or tell DMA to write anywhere in memory, bypassing all protection. in/out are privileged instructions (day 4); MMIO addresses are never mapped into user page tables (paging gives protection through mappings)."
   },
   {
-    "objectID": "day24.html#backup-superblocks",
-    "href": "day24.html#backup-superblocks",
+    "objectID": "day25.html#polling-vs.-interrupts",
+    "href": "day25.html#polling-vs.-interrupts",
     "title": "CSC 4553",
-    "section": "Backup superblocks",
-    "text": "Backup superblocks\n\next2/3/4 divide the disk into block groups, each with its own bitmaps, inodes, and data blocks\next2/3/4 keep copies of the superblock (and group descriptors) in other block groups\nThe primary always sits at byte offset 1024, no matter the block size: the first 1024 bytes are reserved for a boot loader\nEach backup sits in the first block of its group\nHow do you know it’s a superblock? Check the magic number: 0xEF53 at offset 56"
+    "section": "Polling vs. interrupts",
+    "text": "Polling vs. interrupts\n\n\nPolling: spin on the status register\nwhile (STATUS == BUSY) ;\nwrite DATA, COMMAND;\nwhile (STATUS == BUSY) ;\n\nLowest latency\nCPU wastes the whole wait: an 8 ms disk read is millions of cycles\n\n\n\n\nInterrupts: issue the request, block the process, run something else\n\nDevice interrupts on completion → handler wakes the process\nOverlaps computation with I/O\nBut each interrupt costs a handler + context switch, and can be slower than a fast device\n\n\n\nRule: poll if the device finishes faster than a context switch, interrupt otherwise. Same trade-off as spin vs. block for locks\n\n\nPolling: at 3 GHz, an 8 ms disk read is ~24 million cycles spent spinning. But polling has the lowest latency: no interrupt delivery, no context switch.\nInterrupts: connect to day 4, where interrupts were how the OS gets control back (timer). Here’s their main purpose: device notification. Flow: process calls read() → driver issues command → process moves running → blocked (day 5 state diagram) → scheduler runs someone else → device raises an interrupt → handler acknowledges the device, marks the process ready. This is what makes multiprogramming pay off.\nInterrupt cost is a few microseconds. A modern NVMe SSD can complete a read in ~10 microseconds, so the overhead is comparable to the I/O itself.\nRule of thumb by device: - Slow, unpredictable (disk, keyboard): interrupts. - Very fast (NVMe, microseconds): polling. Linux supports polled I/O for NVMe (io_uring IOPOLL). - Bursty high rate (network): hybrid. Linux NAPI takes one interrupt, then disables interrupts and polls until the queue is empty.\nLivelock (if asked): a NIC at line rate can raise interrupts so fast the CPU spends all its time in handlers and never processes the packets. Throughput drops to zero at 100% CPU. That’s the motivation for NAPI.\nSpin vs. block parallel: futex (day 13), spin briefly then sleep. Same reasoning.\nPossible exam question: “A device completes requests in 2 microseconds; a context switch costs 5. Polling or interrupts?”"
   },
   {
-    "objectID": "day24.html#where-does-group-0-start",
-    "href": "day24.html#where-does-group-0-start",
+    "objectID": "day25.html#moving-the-data-dma",
+    "href": "day25.html#moving-the-data-dma",
     "title": "CSC 4553",
-    "section": "Where does group 0 start?",
-    "text": "Where does group 0 start?\n1 KB blocks:  [ blk 0: boot ][ blk 1: superblock ][ ... ]   group 1 starts at blk 8193\n                 not in any    ^ group 0 starts here\n                 group\n\n4 KB blocks:  [ blk 0: boot + superblock + unused ][ ... ]   group 1 starts at blk 32768\n                ^ group 0 starts here\n\n1 KB blocks: block 0 is only the boot area, so group 0 starts at block 1\nLarger blocks: the superblock fits inside block 0, so group 0 starts at block 0\nThe superblock records which: s_first_data_block. Then group g starts at\n\nblock = s_first_data_block + g × s_blocks_per_group"
+    "section": "Moving the data: DMA",
+    "text": "Moving the data: DMA\n\nWithout help, the CPU copies every word to/from the data register (programmed I/O)\nDirect Memory Access: a DMA engine copies between device and RAM on its own\n\nCPU provides: memory address, length, direction\nOne interrupt when the whole transfer is done\n\nEvery modern disk, SSD, NIC, and GPU uses DMA\nWhy can’t the OS swap out a page while a DMA transfer into it is in progress?\n\n\nTwo independent questions: (1) how do I learn the device is done (polling/interrupts), and (2) who moves the bytes (CPU vs. DMA).\nWithout DMA, a 4 KB block means ~1000 loads/stores to a data register. With DMA: CPU writes 3 values and gets one interrupt at the end.\nAnswer to the question: the DMA engine uses physical addresses and doesn’t go through the CPU’s page tables. If the OS evicted that frame mid-transfer and gave it to another process, the device would write into someone else’s memory. So the kernel pins the pages for the duration. Ties back to page replacement (days 18-19).\nIf asked: the IOMMU is the device-side equivalent of the MMU. It translates device addresses through OS-controlled page tables, so a device (or a malicious Thunderbolt peripheral) can only touch memory it’s been granted."
   },
   {
-    "objectID": "day24.html#which-groups-get-a-backup",
-    "href": "day24.html#which-groups-get-a-backup",
+    "objectID": "day25.html#device-drivers",
+    "href": "day25.html#device-drivers",
     "title": "CSC 4553",
-    "section": "Which groups get a backup?",
-    "text": "Which groups get a backup?\n\nOriginally: every group. Large disks have thousands of groups, which wastes space and slows mkfs\nsparse_super (the default for decades): only groups 0, 1, and powers of 3, 5, and 7\n\n0, 1, 3, 5, 7, 9, 25, 27, 49, 81, 125, 243, 343, …\n\nStill plenty of copies, spread across the disk, so one localized failure can’t take them all"
+    "section": "Device drivers",
+    "text": "Device drivers\n\nThousands of devices, each with its own register-level protocol\nDevice driver: kernel code that knows one device’s specifics and exposes a standard interface upward\n\nBlock devices (disks, SSDs), character devices (keyboards, /dev/null), network devices\n\nThe rest of the kernel only uses the standard interface: abstraction, again\nDrivers are well over half of the Linux source, and the leading source of kernel bugs\n\nRecall day 4: monolithic vs. microkernel\n\n\n\nThe block layer and file systems don’t care if the device is SATA, NVMe, USB, or a RAM disk. They talk to a block device interface; the driver translates.\nCharacter vs. block: ls -l /dev shows ‘b’ or ‘c’ in the first column. Try ls -l /dev/sda /dev/null /dev/tty if there’s a terminal.\nDrivers (the drivers/ directory) are well over half of the Linux source tree. They’re written by many different vendors, often less tested, and run in kernel mode. Chou et al. (2001) found driver code had error rates several times higher than the rest of the kernel. This is the strongest practical argument for microkernels (drivers in user space), and the main target of Rust in the Linux kernel.\nTerminology to keep straight: the ext4 “file system driver” is not a device driver. The file system knows the on-disk format; the device driver knows only how to move blocks."
   },
   {
-    "objectID": "day24.html#activity-find-the-backups",
-    "href": "day24.html#activity-find-the-backups",
+    "objectID": "day25.html#following-a-read",
+    "href": "day25.html#following-a-read",
     "title": "CSC 4553",
-    "section": "Activity: find the backups",
-    "text": "Activity: find the backups\n\nA file system has 1 KB blocks, 8192 blocks per group, and 10 groups, with sparse_super\n\nWhich groups hold a superblock copy?\nAt which block number does each copy start?"
+    "section": "Following a read()",
+    "text": "Following a read()\n\n\n  application: read(fd, buf, n)\n        |  syscall\n  VFS: fd -&gt; file -&gt; inode\n        |\n  page cache: hit? done!\n        |  miss\n  file system: offset -&gt; block #\n        |\n  block layer: merge, schedule\n        |\n  device driver: program device\n        |  DMA + interrupt\n  device\n\n\n\n\nEvery layer is something we’ve already seen\nPage cache: file data cached in free RAM; most reads never reach the disk\nBlock layer: queues requests, merges adjacent ones, orders them\nOn completion: interrupt → driver → wake the process → copy to buf\n\n\n\nThe “tie it all together” slide. Walk it top to bottom slowly.\n\nread() traps into the kernel (dual-mode, syscalls, day 4).\nVFS: fd indexes the per-process fd table → open file table entry (has the offset) → inode. Three-table model from day 23.\nPage cache: on a warm system most reads stop here with no disk I/O. This is why free -h shows most of RAM as “buff/cache” and why the second run of a program is faster.\nMiss: the file system (e.g., ext4) converts file offset → block number using the inode’s block map / extents (day 22). This layer is the one that understands the on-disk format.\nBlock layer: queue, merge with adjacent requests, apply an I/O scheduler (next section). LVM and software RAID also sit here (day 26).\nDriver programs the device with the LBA and a DMA address.\nProcess blocks. Device DMAs the data into a page cache page and interrupts. Handler marks the request done and wakes the process, which copies from the page cache into the user buffer and returns.\n\nAsk: “Where would it help to fetch blocks before they’re asked for?” (Readahead: the kernel notices sequential access and requests the next blocks early, turning many small reads into one big one. That’s the do-the-math lesson applied.)"
   },
   {
-    "objectID": "day24.html#activity-find-the-backups-contd",
-    "href": "day24.html#activity-find-the-backups-contd",
-    "title": "CSC 4553",
-    "section": "Activity: find the backups (cont’d)",
-    "text": "Activity: find the backups (cont’d)\n\nGroups 0, 1, 3, 5, 7, 9\n1 KB blocks, so s_first_data_block = 1, and each copy is at 1 + g × 8192:\n\nPrimary: block 1 (byte 1024)\nBackups: 8193, 24577, 40961, 57345, 73729\n\nCheck: dumpe2fs on a file system with this geometry lists exactly these blocks"
-  },
-  {
-    "objectID": "day24.html#finding-backups-with-the-tools",
-    "href": "day24.html#finding-backups-with-the-tools",
-    "title": "CSC 4553",
-    "section": "Finding backups with the tools",
-    "text": "Finding backups with the tools\n\nmke2fs -n runs a dry run and prints where the backups would be. It must use the same options as the original mkfs\ndumpe2fs reads them straight from the disk if it can read the primary:\n\n$ dumpe2fs disk.img | grep -i superblock\n  Primary superblock at 1, Group descriptors at 2-2\n  Backup superblock at 8193, Group descriptors at 8194-8194\n  ...\n\nIf the primary is damaged, every tool can be told to use a backup:\n\n$ dumpe2fs -o superblock=8193 -o blocksize=1024 disk.img\n$ e2fsck -b 8193 -B 1024 disk.img    # the checker/repair tool; more at the end\n$ debugfs -s 8193 -b 1024 disk.img"
-  },
-  {
-    "objectID": "day24.html#backups-are-stale",
-    "href": "day24.html#backups-are-stale",
-    "title": "CSC 4553",
-    "section": "Backups are stale",
-    "text": "Backups are stale\n\nCopies are written by mkfs, and later only by maintenance tools like tune2fs and resize2fs\nThey are not updated on every write, which would multiply the cost of every allocation\nSo, a backup’s free-block and free-inode counts are out of date\n\nThe fields you need to find things (block size, blocks per group, inodes per group) never change\nThe counts can be recomputed by counting the set bits in the bitmaps\n\nOnce the file system is readable again, e2fsck can rewrite the primary from the backup"
-  },
-  {
-    "objectID": "day24.html#deleted-is-not-erased",
-    "href": "day24.html#deleted-is-not-erased",
-    "title": "CSC 4553",
-    "section": "Deleted is not erased",
-    "text": "Deleted is not erased\n\nWhat rm does on ext2:\n\nRemoves the directory entry\nClears the inode’s bit in the inode bitmap, and sets its deletion time\nClears the data blocks’ bits in the block bitmap\n\nWhat it doesn’t do: zero the inode’s block pointers, or touch the data blocks\nUntil something reuses those blocks, the contents are still there\nThe filename lived in the directory entry, not the inode. Removing an entry either merges its space into the entry before it, or sets its inode field to 0. Either way the name bytes stay until that space is reused, which is why ls -d can still show it"
-  },
-  {
-    "objectID": "day24.html#debugfs-a-file-system-debugger",
-    "href": "day24.html#debugfs-a-file-system-debugger",
-    "title": "CSC 4553",
-    "section": "debugfs: a file system debugger",
-    "text": "debugfs: a file system debugger\n\n\n\n\n\n\n\nCommand\nWhat it does\n\n\n\n\nstats\nPrint the superblock and group descriptors\n\n\nls -l &lt;dir&gt; / ls -d &lt;dir&gt;\nList a directory; -d also shows deleted entries\n\n\nstat &lt;12&gt;\nPrint inode 12: size, mode, times, block pointers\n\n\nblocks &lt;12&gt;\nList the data blocks inode 12 uses\n\n\nicheck &lt;blk&gt; / ncheck &lt;ino&gt;\nBlock → owning inode, and inode → pathname\n\n\ntesti &lt;12&gt; / testb &lt;blk&gt;\nIs this inode/block marked in use in its bitmap?\n\n\nlsdel\nList deleted inodes that still have blocks (ext2)\n\n\ndump &lt;12&gt; out.bin\nCopy inode 12’s contents out to a file\n\n\n\n\n&lt;12&gt; means “inode 12” rather than a pathname. Open read-only with -c when the image is damaged"
-  },
-  {
-    "objectID": "day24.html#a-recovery-session",
-    "href": "day24.html#a-recovery-session",
-    "title": "CSC 4553",
-    "section": "A recovery session",
-    "text": "A recovery session\n$ debugfs -c disk.img\ndebugfs:  lsdel\n Inode  Owner  Mode    Size      Blocks   Time deleted\n    14   1000 100644  48213    49/   49  Tue Nov 17 10:02:11 2026\ndebugfs:  stat &lt;14&gt;          # sanity-check size and block pointers\ndebugfs:  dump &lt;14&gt; recovered\n$ file recovered\nrecovered: PNG image data, 640 x 480, 8-bit/color RGBA, non-interlaced\n$ mv recovered recovered.png\n\nNo name, no extension: identify it by its magic number, the fixed signature at the start of most file formats"
-  },
-  {
-    "objectID": "day24.html#section-1",
-    "href": "day24.html#section-1",
+    "objectID": "day25.html#section-1",
+    "href": "day25.html#section-1",
     "title": "CSC 4553",
     "section": "",
     "text": "What isn’t clear?\nComments? Thoughts?"
   },
   {
-    "objectID": "day24.html#questions-to-consider-1",
-    "href": "day24.html#questions-to-consider-1",
+    "objectID": "day25.html#questions-to-consider-2",
+    "href": "day25.html#questions-to-consider-2",
     "title": "CSC 4553",
     "section": "Questions to consider",
-    "text": "Questions to consider\n\nWhat can go wrong when a crash interrupts a multi-step file system operation like appending to a file?\nHow does fsck detect and repair file system inconsistencies, and what are its limitations?\nHow does journaling maintain consistency across crashes, and what ordering guarantees matter?"
+    "text": "Questions to consider\n\nWhy bother reordering I/O requests rather than serving them in arrival order?\nWhat problem does SSTF solve compared to FCFS, and what new problem does it introduce?\nWhy does Linux often use no scheduler at all for NVMe SSDs?"
   },
   {
-    "objectID": "day24.html#consistency",
-    "href": "day24.html#consistency",
+    "objectID": "day25.html#fcfs-and-sstf",
+    "href": "day25.html#fcfs-and-sstf",
     "title": "CSC 4553",
-    "section": "Consistency",
-    "text": "Consistency\n\nMachines can crash / reboot unexpectedly\nExample: appending a block to a file takes three writes: bitmap, inode, data block\nThe disk can’t make all three atomic. What outcomes are possible from a crash?"
+    "section": "FCFS and SSTF",
+    "text": "FCFS and SSTF\n\nRequests queue up in the block layer; on an HDD, reorder them to reduce seeks\n\nSame tension as CPU scheduling: throughput vs. fairness\n\nFCFS: serve in arrival order\n\nFair, no starvation, no attempt to minimize seeks\n\nSSTF (shortest seek time first): always serve the request closest to the head\n\nLow average seek time, but starvation: far requests may wait forever\nAnalogous to SJF\n\n\n\nFrame as the I/O analog of CPU scheduling (days 8-9). Only pays off when the queue has more than one request; at queue depth 1, every algorithm is FCFS.\nSSTF ≈ SJF/SRTF: greedily pick the “shortest” job. Great on average, can starve. Disk version: a request at the edge of the disk while new requests keep arriving near the middle. SSTF is greedy, so it isn’t optimal for total movement either."
   },
   {
-    "objectID": "day24.html#what-a-crash-can-leave-behind",
-    "href": "day24.html#what-a-crash-can-leave-behind",
+    "objectID": "day25.html#scan-family",
+    "href": "day25.html#scan-family",
     "title": "CSC 4553",
-    "section": "What a crash can leave behind",
-    "text": "What a crash can leave behind\n\n\n\n\n\n\n\nWrites that finished\nResult\n\n\n\n\nInode only\nInode points at garbage; disagrees with bitmap\n\n\nBitmap only\nBlock marked used, nobody owns it: space leak\n\n\nData only\nFS is consistent, the write is just lost\n\n\nInode + data\nDisagrees with bitmap; block could be handed out again\n\n\nBitmap + data\nBlock used, no idea which inode owns it\n\n\nBitmap + inode\nFS is consistent, but the file contains garbage\n\n\n\n\nTwo strategies: repair after the fact (fsck), or prevent it (journaling)"
+    "section": "SCAN family",
+    "text": "SCAN family\n\nSCAN (elevator): sweep one direction serving requests, reverse at the end\n\nNo starvation, but requests just behind the head wait almost two sweeps\n\nC-SCAN: sweep one way only, then jump back to the start; more uniform waits\nLOOK / C-LOOK: turn around at the last pending request, not the disk edge\n\n\nSCAN: bounded wait, each request served within about two sweeps.\nUnfairness: middle cylinders get passed twice per round trip, edge cylinders once. C-SCAN fixes that by only serving in one direction; the return trip has no stops.\nLOOK: don’t travel to the edge if there’s nothing there. Usually what people mean by “elevator.”"
   },
   {
-    "objectID": "day24.html#consistency-checking-fsck",
-    "href": "day24.html#consistency-checking-fsck",
+    "objectID": "day25.html#disk-scheduling-example",
+    "href": "day25.html#disk-scheduling-example",
     "title": "CSC 4553",
-    "section": "Consistency checking: fsck",
-    "text": "Consistency checking: fsck\n\nScans every piece of metadata and repairs what disagrees\n\nPass 1: superblock and every inode (sane mode, valid block numbers?)\nPass 2–3: directories (./.. form a tree? orphans go to lost+found)\nPass 4: link counts\nPass 5: rebuild the bitmaps and compare\n\nLimitations\n\nFS must be unmounted, and a full scan can take hours\nCan’t catch the bitmap + inode case: everything agrees, the data is just wrong"
+    "section": "Disk scheduling example",
+    "text": "Disk scheduling example\n\nDisk has 200 cylinders (0–199); head is at cylinder 50, moving up; pending requests:\n\n82, 170, 43, 140, 24, 16, 190\n\nWhat is the total head movement for FCFS, SSTF, SCAN, and LOOK?\n\n\nFCFS (arrival order: 50→82→170→43→140→24→16→190): 32+88+127+97+116+8+174 = 642\nSSTF (always nearest: 50→43→24→16→82→140→170→190): 7+19+8+66+58+30+20 = 208\nSCAN (sweep up to 199, then back down to 16): (199-50) + (199-16) = 149 + 183 = 332\nLOOK (up to 190, then down to 16): (190-50) + (190-16) = 140 + 174 = 314\nSSTF wins here but would starve 190 if requests kept arriving near 20-80.\nIf short on time: assign FCFS and SSTF in class, leave SCAN/LOOK as practice."
   },
   {
-    "objectID": "day24.html#journaling",
-    "href": "day24.html#journaling",
+    "objectID": "day25.html#what-linux-actually-does",
+    "href": "day25.html#what-linux-actually-does",
     "title": "CSC 4553",
-    "section": "Journaling",
-    "text": "Journaling\n\nBorrowed from databases: write the operation’s intent to a journal first\nJournal mode: metadata and data go through the journal (safest, every block written twice)\nOrdered mode (ext3 default): only metadata is journaled, so write order matters:\n\nWrite data blocks to their final location\nWrite metadata blocks to the journal\nWrite the commit record (must be last)\nCheckpoint: write metadata to its final location\n\nAfter a crash, replay every committed transaction; ignore any without a commit record\nKey invariant: data is on disk before the commit that makes the new metadata visible\n\n\nCut from the full version: the naive “write journal, then write disk” example. If asked why the commit record exists: a crash mid-journal-write leaves a partial transaction, and replaying it would write garbage. The commit marker is how recovery tells a complete transaction from a partial one."
+    "section": "What Linux actually does",
+    "text": "What Linux actually does\n\nDrives reorder internally too (NCQ); the OS sees a black box\nPer-device choice in /sys/block/&lt;dev&gt;/queue/scheduler:\n\nmq-deadline: SCAN-like order, but expired requests jump the line. Reads get shorter deadlines than writes: why?\nnone: FCFS\n\nNVMe SSDs usually use none: no seek to save, so reordering costs more than it saves\n\n\nmq-deadline: requests are kept sorted by sector (elevator order) and also in FIFO order with an expiry time (default about 500 ms for reads, 5 s for writes). Normally serve in sorted order; if the oldest request has expired, serve it next. That’s SCAN + aging, the same fix as aging in priority scheduling.\nWhy prefer reads? Reads are usually synchronous: a process is blocked waiting. Writes usually go to the page cache and the process has moved on (day 26, durability).\nOther options if asked: bfq gives each process a fair share of disk time (like CFS for I/O); kyber targets latency.\nNCQ: SATA drives accept up to 32 requests and reorder them internally using true geometry and rotational position, which the OS can’t see.\nNVMe: up to 64K queues, typically one per CPU core, no seek cost. Default scheduler is none.\nDemo if time: cat /sys/block/*/queue/scheduler (brackets show the active one)."
   },
   {
-    "objectID": "day24.html#section-2",
-    "href": "day24.html#section-2",
+    "objectID": "day25.html#section-2",
+    "href": "day25.html#section-2",
     "title": "CSC 4553",
     "section": "",
     "text": "What isn’t clear?\nComments? Thoughts?"
