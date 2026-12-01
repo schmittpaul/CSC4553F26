@@ -11,6 +11,10 @@ format:
 ## Admin
 :::{.nonincremental}
 - Quiz / Lab, as usual
+- No class next week
+- Course reviews next week (seriously, please fill them out)
+- Final exam, Thursday December 17 13:00-15:30, in this room
+- Office hours
 :::
 
 # Storage basics {background-color="#40666e"}
