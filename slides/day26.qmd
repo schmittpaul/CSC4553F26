@@ -1,0 +1,336 @@
+---
+title: CSC 4553
+subtitle: Fall 2026 - Day 26
+format:
+  clean-revealjs:
+    self-contained: true
+    incremental: true
+    margin: 0.15
+---
+
+## Admin
+:::{.nonincremental}
+- Quiz / Lab, as usual
+- No class next week
+- Course reviews next week (seriously, please fill them out)
+- Final exam, Thursday December 17 13:00-15:30, in this room
+- Handwritten notes (double-sided) allowed
+- Office hours during Finals Week: MWTh 11-12:00
+:::
+
+# SSDs and durability {background-color="#40666e"}
+## Questions to consider
+:::{.nonincremental}
+- Why can't an SSD overwrite a page in place, and what happens instead?
+- What does the Flash Translation Layer (FTL) do, and why does the OS need it?
+- Why does the file system need to tell the SSD when a file is deleted?
+- When `write()` returns, where is your data?
+:::
+
+## NAND flash
+:::: {.columns}
+::: {.column width="50%"}
+- No moving parts: no seek, no rotation
+- [Page]{.alert} (4–16 KB): unit of read/write, tens to hundreds of µs
+- [Block]{.alert} (128–256 pages): unit of [erase]{.alert}, milliseconds
+- A page can be written only [once after an erase]{.alert}: no overwrite in place
+  - Update = write a fresh page, mark the old one invalid
+- Each block survives a limited number of erase cycles
+:::
+::: {.column width="2%"}
+:::
+::: {.column width="48%"}
+![](images/ssd_nand.png)
+:::
+::::
+
+::: {.notes}
+Contrast with day 25: random read latency is ~100 microseconds vs. ~8 ms, about 100x better.
+
+The key asymmetry: you can program (write) a page once, and you can only erase whole blocks. That one rule forces everything on the next two slides.
+
+Erasing sets bits to 1; programming can only change 1s to 0s. That's why you can't overwrite in place.
+
+Cells store 1-4 bits (SLC/MLC/TLC/QLC). More bits = cheaper, slower, fewer cycles. Rough endurance: SLC ~100K, TLC ~1-3K, QLC ~1K or less.
+
+Planes and multiple chips give internal parallelism, so SSDs perform best with many outstanding requests.
+:::
+
+## SSD challenges
+- [Garbage collection]{.alert}: reclaim blocks full of invalid pages
+  - Copy the live pages elsewhere, then erase the block
+- [Write amplification]{.alert}: those copies mean the flash writes more than the host asked for
+  - Worst when the drive is nearly full
+- [Wear leveling]{.alert}: spread erases evenly so no block wears out early
+
+::: {.notes}
+Concrete GC example: a block has 256 pages, 200 invalid (old versions), 56 still live. To reclaim it, copy the 56 live pages to a fresh block, then erase. The host wrote nothing, but the flash wrote 56 pages. That's write amplification.
+
+Write amplification factor = flash writes / host writes. Ideal is 1. Nearly full drives with random writes can hit 3-10+. Manufacturers reserve hidden spare capacity (over-provisioning) to keep GC efficient.
+
+Wear leveling: since every write already goes to a new page, spreading writes is mostly free. Static wear leveling also moves cold data that never changes so its blocks get their share of erases.
+:::
+
+## Flash Translation Layer (FTL)
+- Firmware on the drive that presents a plain block device (LBAs), just like an HDD
+- Responsibilities:
+  - [Address mapping]{.alert}: LBA → physical page, changes on every write
+  - Garbage collection, wear leveling, bad block management
+- Look familiar? A table that redirects every access: [page tables for the disk]{.alert}
+- Writes are [never in place]{.alert}: every write goes to a fresh page, the map is updated, and old pages are cleaned up later
+
+::: {.notes}
+Make the analogy explicit:
+- Virtual address → physical frame via page table.
+- LBA → physical flash page via FTL map.
+Both exist so the layer above can pretend things are simple while the layer below does whatever is efficient.
+
+The mapping table is big: a 4 TB drive with 4 KB pages has 1 billion entries. That's why drives carry DRAM (about 1 GB per TB). DRAM-less drives cache part of the table: the TLB idea again.
+
+Never in place: contrast with the ext-style file systems we studied, where an inode or data block lives at a fixed location and is overwritten there. The FTL can't do that (NAND rules), so it always writes somewhere new and updates the map. Same shape as the journal from day 24: append first, clean up later.
+
+Optional aside if a student asks: there's a family of file systems built on this idea, called log-structured file systems (LFS, Rosenblum & Ousterhout 1991; F2FS on Android is designed for flash). We didn't cover them, and this isn't on the exam.
+:::
+
+## The OS still matters: TRIM
+- Delete a file: the FS marks blocks free in [its]{.alert} bitmap. Does the SSD know?
+  - No. The drive sees only LBAs; it still copies those pages during GC
+- [TRIM]{.alert}: the FS tells the drive "these LBAs no longer hold data"
+  - Less copying, lower write amplification, longer drive life
+- Day 24: deleted is not erased. On an SSD, old data can survive in invalid pages that the OS can't even address
+
+::: {.notes}
+Two layers each have their own idea of what's free. The FS knows a block is free; the FTL doesn't, because nobody told it. Until the LBA is overwritten, the FTL keeps that data alive and copies it during GC.
+
+Why can't the SSD just read the bitmap? The drive stores the bitmap's bytes but has no idea what they mean. It sees only LBAs: it doesn't know the FS format (ext4, XFS, NTFS...), whether there's LVM/RAID/partitions in between, or whether the data is encrypted. The block interface is deliberately opaque in both directions. The only layer that knows blocks are free (the file system code, e.g., ext4) is the one that has to tell the drive.
+
+TRIM (ATA) / UNMAP (SCSI) / Deallocate (NVMe): different names for the same command. On Linux: mount with `discard` or run `fstrim` periodically (most distros have a weekly timer).
+
+Security tie-in: on an HDD, overwriting a file overwrites the sectors. On an SSD, overwriting writes a new page; the old data stays in an invalid page until GC erases it. Secure erase on SSDs requires the drive's sanitize command or full-disk encryption (throw away the key).
+
+Other OS consequences if time: random reads are cheap, so disk scheduling barely helps (recall `none`); small random writes are still worse than large sequential ones.
+:::
+
+## When `write()` returns
+- `write()` copies data into the [page cache]{.alert}, marks the page [dirty]{.alert}, and returns
+- The kernel writes dirty pages back later (seconds to tens of seconds)
+  - Why? Batching, merging, skipping writes to files that get deleted anyway
+- The drive may also hold it in its own volatile cache
+- Power loss before all that: the write is [gone]{.alert}, even though `write()` succeeded
+
+::: {.notes}
+Ask first: "When write() returns, is your data on disk?" Show of hands; many will say yes.
+
+Linux flusher threads write dirty pages back when they are ~30 seconds old (dirty_expire_centisecs = 3000 by default) or when too much memory is dirty.
+
+Why delay? (1) Batch many small writes into one large sequential one (day 25 math), (2) temporary files often get deleted before reaching disk, (3) repeated writes to the same block become one write.
+
+Drive cache: HDDs and SSDs have volatile DRAM write caches. Enterprise SSDs have capacitors to flush on power loss; consumer drives often don't.
+
+Theme: caching makes things fast; the cost is durability. Same story as dirty pages in page replacement (days 18-19): a dirty victim has to be written back before its frame can be reused.
+:::
+
+## `fsync()`
+- `fsync(fd)`: block until this file's data and metadata are [on stable storage]{.alert}
+  - Expensive (ms on an HDD); databases and editors use it on purpose
+- Safe-save pattern:
+  1. Write new contents to `file.tmp`, `fsync` it
+  2. `rename("file.tmp", "file")`: atomic replacement
+  3. `fsync` the directory, so the rename is durable
+- Journaling keeps the [file system]{.alert} consistent; `fsync` makes [your data]{.alert} durable. You need both
+
+::: {.notes}
+fsync flushes the dirty pages for that file and tells the drive to flush its cache. fdatasync skips non-essential metadata like timestamps. Databases group commit: batch many transactions into one fsync.
+
+Safe-save, step by step:
+1. Write the whole new version to a temp file and fsync it, so the new contents are durable.
+2. rename() over the original. POSIX guarantees rename is atomic: anyone opening "file" sees the old version or the new one, never a mix.
+3. fsync the containing directory, because the rename is a change to the directory's data.
+
+Skip step 1 and after a crash you can get a zero-length file: the rename (metadata) made it to the journal, but the data didn't. This happened with ext4 in 2009 and broke lots of desktop apps.
+
+The distinction to emphasize: journaling (day 24) protects the FS structure (no orphan blocks, no corrupt directories). It does not promise that your last write survived. That's the application's job, via fsync.
+:::
+
+## {background-color="#6E404F"}
+::: {.r-fit-text}
+What isn't clear?
+
+Comments? Thoughts?
+:::
+
+# RAID {background-color="#40666e"}
+## Questions to consider
+:::{.nonincremental}
+- How does RAID 0 differ from RAID 1 in terms of performance and redundancy?
+- How does XOR parity allow RAID 5 to reconstruct data after a single disk failure?
+- What is the "small write problem" in RAID 5, and why does it occur?
+:::
+
+## Why more than one disk?
+- A single disk is limited in capacity, throughput, and reliability
+- At scale, failures are routine
+  - Mean time to failure (MTTF) of one disk: ~750,000 hours
+  - 1,000,000 disks: a failure every [45 minutes]{.alert}
+- Combine disks into one logical block device, below the file system
+  - [LVM]{.alert}: software pooling; adds resizing, snapshots
+  - [RAID]{.alert}: Redundant Array of Independent Disks; adds speed and redundancy
+
+::: {.notes}
+MTTF math: 750,000 hours / 1,000,000 disks = 0.75 hours between failures across the fleet. Failure isn't an exception; systems must be designed around it.
+
+Both live in the block layer from day 25's read() path: the file system sits on top and sees one big block device.
+
+LVM if asked: physical volumes are pooled into a volume group, then carved into logical volumes. Grow a volume by adding a disk, snapshot before an upgrade (copy-on-write, same trick as fork), migrate off a failing disk while running.
+:::
+
+## RAID building blocks
+- [Striping]{.alert}: spread consecutive blocks across disks so they work in parallel
+- [Mirroring]{.alert}: identical copies on multiple disks
+  - Read from either copy, write to all, instant recovery
+- [Parity]{.alert}: extra data computed from the rest, enough to rebuild one lost disk
+  - A ⊕ B ⊕ C = P
+  - Disk A dies: P ⊕ B ⊕ C = A
+
+::: {.notes}
+Every RAID level is a combination of these three.
+
+Striping: block 0 on disk 0, block 1 on disk 1, etc. A large read hits all disks in parallel.
+
+Parity: XOR is its own inverse. Do a quick example on the board with 4-bit values: A=1010, B=0110, C=1100 → P = 0000. Lose B: A ⊕ C ⊕ P = 1010 ⊕ 1100 ⊕ 0000 = 0110. That's B.
+
+Parity rebuilds a disk known to be missing. It doesn't by itself tell you which disk returned bad data; drives detect that with per-sector ECC.
+:::
+
+## RAID 0, 1, and 10
+:::{.nonincremental}
+| | RAID 0 (striping) | RAID 1 (mirroring) |
+|---|---|---|
+| Usable capacity | N disks | 1 disk |
+| Read speed | N× | Up to N× |
+| Write speed | N× | 1× (slowest disk) |
+| Failures tolerated | [0]{.alert} | N - 1 |
+:::
+
+- RAID 0 with 4 disks is [~4x more likely]{.alert} to lose data than one disk. Why?
+- [RAID 10]{.alert}: stripe across mirrored pairs. Fast, simple rebuilds, 50% capacity
+
+::: {.notes}
+RAID 0: the array fails if any disk fails. With 4 disks, roughly 4x the chance of failure in a given period. Performance up, reliability down.
+
+RAID 1: all N disks hold identical copies (most commonly N = 2). Usable capacity is 1 disk (the smallest), writes must finish on every copy (capped by the slowest disk), and it survives up to N - 1 failures.
+
+RAID 10 combines them (striping across mirrored pairs): N/2 usable capacity, (N/2)× write speed, up to N× reads, and 1 failure per mirror pair. Go-to choice for databases (no parity math, rebuild only copies one mirror).
+:::
+
+## RAID 5 and 6
+- [RAID 5]{.alert}: striping + parity, with the parity block [rotated]{.alert} across all disks
+  - N-1 disks usable; survives one failure
+  - (RAID 4 used one dedicated parity disk, which became a write bottleneck)
+- [RAID 6]{.alert}: two parity blocks per stripe; survives two failures
+  - Matters as disks grow: rebuilding a 20 TB disk takes a day or more
+- Rebuild: read [every]{.alert} surviving disk; a second failure during rebuild loses a RAID 5 array
+
+::: {.notes}
+Capacity N-1: much better than mirroring's N/2 for large N.
+
+Why rotate? With RAID 4, every write anywhere must update the single parity disk, so random write throughput is limited to one disk. Rotating parity lets writes to different stripes update parity on different disks in parallel.
+
+RAID 6: P is XOR, Q is a Reed-Solomon code. Small writes are even worse than RAID 5 (6 I/Os).
+
+Rebuild time: 20 TB at ~200 MB/s is ~28 hours at best, longer while serving traffic. A long window on zero redundancy with RAID 5; even a single unreadable sector on a surviving disk can lose data. That's the case for RAID 6.
+
+RAID 2/3 (bit/byte level) are historical; skip unless asked.
+:::
+
+## The small write problem
+- Update one block in a RAID 5 stripe. What I/O happens?
+  1. Read old data block
+  2. Read old parity block
+  3. New parity = old parity ⊕ old data ⊕ new data
+  4. Write new data, write new parity
+- [4 I/Os]{.alert} for 1 logical write
+- Large writes covering a whole stripe: compute parity directly, no reads
+
+::: {.notes}
+Why not read the whole stripe? You could (read the other N-2 data blocks and recompute), but read-modify-write needs only 2 reads regardless of array width.
+
+Why step 3 works: old parity has the old data XORed in. XOR with old data cancels it; XOR with new data adds the new value. Everything else in the stripe is unchanged.
+
+So a random-write workload on RAID 5 gets 1/4 the raw I/O throughput. That's why databases prefer RAID 10.
+
+If asked, the write hole: a crash between writing data and writing parity leaves them inconsistent. The same consistency problem as day 24; controllers use battery-backed cache, software RAID uses a journal/bitmap.
+:::
+
+## Choosing a RAID level
+:::{.nonincremental}
+- Which would you pick, and why?
+  - A scratch disk for video editing that is backed up nightly
+  - A database with lots of small random writes
+  - A 12-disk archive of large files that are rarely rewritten
+  - A two-disk home server holding family photos
+:::
+
+- RAID is [not a backup]{.alert}: it faithfully mirrors your `rm -rf` too
+
+::: {.notes}
+Scratch disk: RAID 0; speed matters, data is reproducible / backed up.
+Database: RAID 10; avoids the RAID 5 small-write penalty, fast rebuild.
+Archive: RAID 6; capacity-efficient, long rebuilds on big disks make double-failure protection worth it, writes are rare and large.
+Home server: RAID 1; only real option with two disks. And still keep a backup.
+
+Not a backup: RAID protects against disk failure. It does nothing for deletion, ransomware, software bugs, fire, or theft. 3-2-1 rule: 3 copies, 2 media, 1 offsite.
+:::
+
+## {background-color="#6E404F"}
+::: {.r-fit-text}
+What isn't clear?
+
+Comments? Thoughts?
+:::
+
+# Wrapping up {background-color="#40666e"}
+
+## Three big ideas
+- [Virtualization]{.alert}: give every process the illusion of its own machine
+  - CPU: processes, threads, scheduling, context switches
+  - Memory: address spaces, paging, TLBs, demand paging
+  - Storage: files, directories, the VFS, LBAs
+- [Concurrency]{.alert}: correctness when things happen at the same time
+  - Race conditions, locks, semaphores, condition variables, deadlock
+- [Persistence]{.alert}: keep data safe across crashes and failures
+  - File system layout, journaling, `fsync`, RAID
+
+::: {.notes}
+This framing follows OSTEP's three easy pieces. If time allows, ask students to name the mechanisms before revealing each bullet.
+
+Everything this semester answers one of three questions. How do we share one machine among many programs safely? How do we stay correct when things happen at once? How do we keep data across crashes?
+:::
+
+## Ideas that kept coming back
+- [Indirection]{.alert}: page tables, inodes, the VFS, file descriptors, the FTL
+- [Caching]{.alert}: TLB, page cache, drive cache. Locality makes it work; consistency and durability are the price
+- [Mechanism vs. policy]{.alert}: context switching vs. scheduling, paging vs. replacement
+- [Protection]{.alert}: dual-mode, address spaces, namespaces, and cgroups
+- [Trade-offs everywhere]{.alert}: throughput vs. latency vs. fairness, space vs. time, speed vs. safety
+
+::: {.notes}
+For each bullet, ask the class for examples from different units before revealing.
+
+- Indirection: page tables (virtual → physical), inodes (file → blocks), fd tables (int → open file), VFS (generic → specific FS), FTL (LBA → flash page), LVM. David Wheeler: "Any problem can be solved by another layer of indirection... except too many layers of indirection."
+- Caching: TLB, page cache, dentry cache, CPU caches, drive caches. Costs consistency (the TLB must be flushed on a context switch, dirty pages must be written back) and durability (fsync).
+- Mechanism vs. policy: context switch vs. scheduler; page fault handling vs. replacement algorithm; block layer vs. I/O scheduler.
+- Protection: dual-mode and privileged instructions, address spaces, file permissions, namespaces/cgroups.
+- Trade-offs: there was never a "best" algorithm. SJF vs. RR, LRU vs. clock, RAID 5 vs. 10. The right answer depended on the workload.
+
+Good place to say the final asks students to reason about trade-offs, not just recall definitions, if that's true for your exam.
+
+Where to go next, if time: distributed systems (nodes fail independently), virtual machines (trap-and-emulate builds on dual-mode), security, and reading real code (xv6, OSTEP is free online).
+:::
+
+## {background-color="#6E404F"}
+::: {.r-fit-text}
+What isn't clear?
+
+Questions about the final?
+:::
