@@ -1,135 +1,142 @@
 [
   {
-    "objectID": "day25.html#admin",
-    "href": "day25.html#admin",
+    "objectID": "day26.html#admin",
+    "href": "day26.html#admin",
     "title": "CSC 4553",
     "section": "Admin",
-    "text": "Admin\n\nQuiz / Lab, as usual\nNo class next week\nCourse reviews next week (seriously, please fill them out)\nFinal exam, Thursday December 17 13:00-15:30, in this room\nOffice hours"
+    "text": "Admin\n\nQuiz / Lab, as usual\nNo class next week\nCourse reviews next week (seriously, please fill them out)\nFinal exam, Thursday December 17 13:00-15:30, in this room\nHandwritten notes (double-sided) allowed\nOffice hours during Finals Week: MWTh 11-12:00"
   },
   {
-    "objectID": "day25.html#questions-to-consider",
-    "href": "day25.html#questions-to-consider",
+    "objectID": "day26.html#questions-to-consider",
+    "href": "day26.html#questions-to-consider",
     "title": "CSC 4553",
     "section": "Questions to consider",
-    "text": "Questions to consider\n\nWhat are the three components of HDD access time, and which dominates?\nWhy is random I/O on an HDD orders of magnitude slower than sequential I/O?"
+    "text": "Questions to consider\n\nWhy can’t an SSD overwrite a page in place, and what happens instead?\nWhat does the Flash Translation Layer (FTL) do, and why does the OS need it?\nWhy does the file system need to tell the SSD when a file is deleted?\nWhen write() returns, where is your data?"
   },
   {
-    "objectID": "day25.html#hdds",
-    "href": "day25.html#hdds",
+    "objectID": "day26.html#nand-flash",
+    "href": "day26.html#nand-flash",
     "title": "CSC 4553",
-    "section": "HDDs",
-    "text": "HDDs\n\n\n\n\nStill around: far cheaper per TB than SSDs, for bulk and cold storage\nSector: smallest unit of I/O (512 B or 4 KB); track: one ring of sectors\nThree costs for every request:\n\nSeek: move the arm to the correct track (a few ms)\nRotation: wait for the sector to spin under the head\n\n7200 RPM → 8.33 ms per rotation → avg ½ rotation = 4.17 ms\n\nTransfer: read/write the bits as they pass\n\nWhich is most costly?\n\n\n\n\n\n\n\n\nAsk the room which cost dominates before revealing the next slide. Most guess transfer. Answer: for small random I/O, seek and rotation dominate by orders of magnitude; transfer only matters for large sequential reads.\nSeek has three phases: accelerate the arm, coast, then settle onto the track. Settling alone can take about a millisecond, so even a short seek isn’t free.\nRotation: 60 s / 7200 = 8.33 ms per revolution. On average the sector you want is half a revolution away. Faster RPM (10K/15K) means lower rotational latency, which is why those drives were used for databases (now mostly replaced by SSDs)."
+    "section": "NAND flash",
+    "text": "NAND flash\n\n\n\nNo moving parts: no seek, no rotation\nPage (4–16 KB): unit of read/write, tens to hundreds of µs\nBlock (128–256 pages): unit of erase, milliseconds\nA page can be written only once after an erase: no overwrite in place\n\nUpdate = write a fresh page, mark the old one invalid\n\nEach block survives a limited number of erase cycles\n\n\n\n\n\n\n\nContrast with day 25: random read latency is ~100 microseconds vs. ~8 ms, about 100x better.\nThe key asymmetry: you can program (write) a page once, and you can only erase whole blocks. That one rule forces everything on the next two slides.\nErasing sets bits to 1; programming can only change 1s to 0s. That’s why you can’t overwrite in place.\nCells store 1-4 bits (SLC/MLC/TLC/QLC). More bits = cheaper, slower, fewer cycles. Rough endurance: SLC ~100K, TLC ~1-3K, QLC ~1K or less.\nPlanes and multiple chips give internal parallelism, so SSDs perform best with many outstanding requests."
   },
   {
-    "objectID": "day25.html#do-the-math",
-    "href": "day25.html#do-the-math",
+    "objectID": "day26.html#ssd-challenges",
+    "href": "day26.html#ssd-challenges",
     "title": "CSC 4553",
-    "section": "Do the math",
-    "text": "Do the math\n\n7200 RPM drive, 4 ms average seek, 150 MB/s transfer rate\nRead one random 4 KB block. How long? What’s the effective throughput?\nNow read 100 MB sequentially. How long?\n\n\n\nRandom 4 KB: 4 + 4.17 + 0.03 ≈ 8.2 ms → about 0.5 MB/s\nSequential 100 MB: 4 + 4.17 + 667 ≈ 675 ms → about 148 MB/s\nSame drive, ~300x difference: seek and rotation dominate small I/O\n\n\n\nGive them 2-3 minutes in pairs.\nRandom 4 KB: seek 4 ms + rotation 4.17 ms + transfer (4 KB / 150 MB/s = 0.027 ms) = about 8.2 ms. Throughput = 4 KB / 8.2 ms = about 0.5 MB/s.\nSequential 100 MB: pay seek and rotation once (8.17 ms), then transfer 100/150 s = 667 ms. Total about 675 ms, effective ~148 MB/s.\nSame drive, ~300x difference. This single fact drives a lot of OS design: block groups in ext4 (keep a file’s blocks near its inode), write batching in the page cache, and disk scheduling. Ask: “Which day-22/23 design choices were really about avoiding seeks?”"
+    "section": "SSD challenges",
+    "text": "SSD challenges\n\nGarbage collection: reclaim blocks full of invalid pages\n\nCopy the live pages elsewhere, then erase the block\n\nWrite amplification: those copies mean the flash writes more than the host asked for\n\nWorst when the drive is nearly full\n\nWear leveling: spread erases evenly so no block wears out early\n\n\nConcrete GC example: a block has 256 pages, 200 invalid (old versions), 56 still live. To reclaim it, copy the 56 live pages to a fresh block, then erase. The host wrote nothing, but the flash wrote 56 pages. That’s write amplification.\nWrite amplification factor = flash writes / host writes. Ideal is 1. Nearly full drives with random writes can hit 3-10+. Manufacturers reserve hidden spare capacity (over-provisioning) to keep GC efficient.\nWear leveling: since every write already goes to a new page, spreading writes is mostly free. Static wear leveling also moves cold data that never changes so its blocks get their share of erases."
   },
   {
-    "objectID": "day25.html#the-drive-hides-its-geometry",
-    "href": "day25.html#the-drive-hides-its-geometry",
+    "objectID": "day26.html#flash-translation-layer-ftl",
+    "href": "day26.html#flash-translation-layer-ftl",
     "title": "CSC 4553",
-    "section": "The drive hides its geometry",
-    "text": "The drive hides its geometry\n\n\n\nThe drive presents a linear array of logical blocks (LBAs 0 … N-1)\nFirmware maps LBAs to physical locations and hides the details: track skew, more sectors on outer tracks, bad sectors remapped to spares\nThe OS keeps one rule of thumb: nearby LBAs are probably close on disk\n\nSequential is fast, random is slow\n\n\n\n\n\n\n\n\nThese details are real, but the drive’s firmware handles them and the OS can’t see them.\n\nSkew: after finishing a track, switching to the next one takes time; sectors are offset so the next logical sector arrives just as the head is ready.\nZones: outer tracks are longer, so they hold more sectors. Low LBAs (outer edge) are faster for sequential transfer, sometimes ~2x.\nDefects: the drive keeps spare sectors and silently remaps bad ones.\n\nEverything in disk scheduling relies on the one assumption the OS keeps: LBAs that are numerically close are physically close."
+    "section": "Flash Translation Layer (FTL)",
+    "text": "Flash Translation Layer (FTL)\n\nFirmware on the drive that presents a plain block device (LBAs), just like an HDD\nResponsibilities:\n\nAddress mapping: LBA → physical page, changes on every write\nGarbage collection, wear leveling, bad block management\n\nLook familiar? A table that redirects every access: page tables for the disk\nWrites are never in place: every write goes to a fresh page, the map is updated, and old pages are cleaned up later\n\n\nMake the analogy explicit: - Virtual address → physical frame via page table. - LBA → physical flash page via FTL map. Both exist so the layer above can pretend things are simple while the layer below does whatever is efficient.\nThe mapping table is big: a 4 TB drive with 4 KB pages has 1 billion entries. That’s why drives carry DRAM (about 1 GB per TB). DRAM-less drives cache part of the table: the TLB idea again.\nNever in place: contrast with the ext-style file systems we studied, where an inode or data block lives at a fixed location and is overwritten there. The FTL can’t do that (NAND rules), so it always writes somewhere new and updates the map. Same shape as the journal from day 24: append first, clean up later.\nOptional aside if a student asks: there’s a family of file systems built on this idea, called log-structured file systems (LFS, Rosenblum & Ousterhout 1991; F2FS on Android is designed for flash). We didn’t cover them, and this isn’t on the exam."
   },
   {
-    "objectID": "day25.html#section",
-    "href": "day25.html#section",
+    "objectID": "day26.html#the-os-still-matters-trim",
+    "href": "day26.html#the-os-still-matters-trim",
+    "title": "CSC 4553",
+    "section": "The OS still matters: TRIM",
+    "text": "The OS still matters: TRIM\n\nDelete a file: the FS marks blocks free in its bitmap. Does the SSD know?\n\nNo. The drive sees only LBAs; it still copies those pages during GC\n\nTRIM: the FS tells the drive “these LBAs no longer hold data”\n\nLess copying, lower write amplification, longer drive life\n\nDay 24: deleted is not erased. On an SSD, old data can survive in invalid pages that the OS can’t even address\n\n\nTwo layers each have their own idea of what’s free. The FS knows a block is free; the FTL doesn’t, because nobody told it. Until the LBA is overwritten, the FTL keeps that data alive and copies it during GC.\nWhy can’t the SSD just read the bitmap? The drive stores the bitmap’s bytes but has no idea what they mean. It sees only LBAs: it doesn’t know the FS format (ext4, XFS, NTFS…), whether there’s LVM/RAID/partitions in between, or whether the data is encrypted. The block interface is deliberately opaque in both directions. The only layer that knows blocks are free (the file system code, e.g., ext4) is the one that has to tell the drive.\nTRIM (ATA) / UNMAP (SCSI) / Deallocate (NVMe): different names for the same command. On Linux: mount with discard or run fstrim periodically (most distros have a weekly timer).\nSecurity tie-in: on an HDD, overwriting a file overwrites the sectors. On an SSD, overwriting writes a new page; the old data stays in an invalid page until GC erases it. Secure erase on SSDs requires the drive’s sanitize command or full-disk encryption (throw away the key).\nOther OS consequences if time: random reads are cheap, so disk scheduling barely helps (recall none); small random writes are still worse than large sequential ones."
+  },
+  {
+    "objectID": "day26.html#when-write-returns",
+    "href": "day26.html#when-write-returns",
+    "title": "CSC 4553",
+    "section": "When write() returns",
+    "text": "When write() returns\n\nwrite() copies data into the page cache, marks the page dirty, and returns\nThe kernel writes dirty pages back later (seconds to tens of seconds)\n\nWhy? Batching, merging, skipping writes to files that get deleted anyway\n\nThe drive may also hold it in its own volatile cache\nPower loss before all that: the write is gone, even though write() succeeded\n\n\nAsk first: “When write() returns, is your data on disk?” Show of hands; many will say yes.\nLinux flusher threads write dirty pages back when they are ~30 seconds old (dirty_expire_centisecs = 3000 by default) or when too much memory is dirty.\nWhy delay? (1) Batch many small writes into one large sequential one (day 25 math), (2) temporary files often get deleted before reaching disk, (3) repeated writes to the same block become one write.\nDrive cache: HDDs and SSDs have volatile DRAM write caches. Enterprise SSDs have capacitors to flush on power loss; consumer drives often don’t.\nTheme: caching makes things fast; the cost is durability. Same story as dirty pages in page replacement (days 18-19): a dirty victim has to be written back before its frame can be reused."
+  },
+  {
+    "objectID": "day26.html#fsync",
+    "href": "day26.html#fsync",
+    "title": "CSC 4553",
+    "section": "fsync()",
+    "text": "fsync()\n\nfsync(fd): block until this file’s data and metadata are on stable storage\n\nExpensive (ms on an HDD); databases and editors use it on purpose\n\nSafe-save pattern:\n\nWrite new contents to file.tmp, fsync it\nrename(\"file.tmp\", \"file\"): atomic replacement\nfsync the directory, so the rename is durable\n\nJournaling keeps the file system consistent; fsync makes your data durable. You need both\n\n\nfsync flushes the dirty pages for that file and tells the drive to flush its cache. fdatasync skips non-essential metadata like timestamps. Databases group commit: batch many transactions into one fsync.\nSafe-save, step by step: 1. Write the whole new version to a temp file and fsync it, so the new contents are durable. 2. rename() over the original. POSIX guarantees rename is atomic: anyone opening “file” sees the old version or the new one, never a mix. 3. fsync the containing directory, because the rename is a change to the directory’s data.\nSkip step 1 and after a crash you can get a zero-length file: the rename (metadata) made it to the journal, but the data didn’t. This happened with ext4 in 2009 and broke lots of desktop apps.\nThe distinction to emphasize: journaling (day 24) protects the FS structure (no orphan blocks, no corrupt directories). It does not promise that your last write survived. That’s the application’s job, via fsync."
+  },
+  {
+    "objectID": "day26.html#section",
+    "href": "day26.html#section",
     "title": "CSC 4553",
     "section": "",
     "text": "What isn’t clear?\nComments? Thoughts?"
   },
   {
-    "objectID": "day25.html#questions-to-consider-1",
-    "href": "day25.html#questions-to-consider-1",
+    "objectID": "day26.html#questions-to-consider-1",
+    "href": "day26.html#questions-to-consider-1",
     "title": "CSC 4553",
     "section": "Questions to consider",
-    "text": "Questions to consider\n\nHow does the CPU send a command to a device and learn that it finished?\nWhen is polling a better choice than interrupts?\nWhat problem does DMA solve?\nWhat layers does a read() pass through before it reaches hardware?"
+    "text": "Questions to consider\n\nHow does RAID 0 differ from RAID 1 in terms of performance and redundancy?\nHow does XOR parity allow RAID 5 to reconstruct data after a single disk failure?\nWhat is the “small write problem” in RAID 5, and why does it occur?"
   },
   {
-    "objectID": "day25.html#a-canonical-device",
-    "href": "day25.html#a-canonical-device",
+    "objectID": "day26.html#why-more-than-one-disk",
+    "href": "day26.html#why-more-than-one-disk",
     "title": "CSC 4553",
-    "section": "A canonical device",
-    "text": "A canonical device\n\nEvery device exposes an interface of a few registers:\n\nStatus: busy? done? error?\nCommand: what to do\nData: bytes to move in or out\n\nBehind the interface: the device’s own microcontroller, memory, firmware\nThe CPU reaches registers via port I/O (privileged in/out instructions) or memory-mapped I/O (registers appear at physical addresses)\n\n\nBig picture: a device is a little computer of its own. The OS’s job is to talk to it through a narrow interface.\nThe three-register model is a simplification (from OSTEP ch. 36), but old IDE controllers look almost exactly like this. Modern NVMe uses queues in memory plus “doorbell” registers, but the idea is the same.\n\nPort I/O: separate address space, special instructions (x86 in/out). Legacy.\nMMIO: device registers mapped into the physical address space. A store to that address goes to the device, not RAM. Dominant today.\n\nWhy kernel only? A process that could write device registers could tell the disk to overwrite any block, or tell DMA to write anywhere in memory, bypassing all protection. in/out are privileged instructions (day 4); MMIO addresses are never mapped into user page tables (paging gives protection through mappings)."
+    "section": "Why more than one disk?",
+    "text": "Why more than one disk?\n\nA single disk is limited in capacity, throughput, and reliability\nAt scale, failures are routine\n\nMean time to failure (MTTF) of one disk: ~750,000 hours\n1,000,000 disks: a failure every 45 minutes\n\nCombine disks into one logical block device, below the file system\n\nLVM: software pooling; adds resizing, snapshots\nRAID: Redundant Array of Independent Disks; adds speed and redundancy\n\n\n\nMTTF math: 750,000 hours / 1,000,000 disks = 0.75 hours between failures across the fleet. Failure isn’t an exception; systems must be designed around it.\nBoth live in the block layer from day 25’s read() path: the file system sits on top and sees one big block device.\nLVM if asked: physical volumes are pooled into a volume group, then carved into logical volumes. Grow a volume by adding a disk, snapshot before an upgrade (copy-on-write, same trick as fork), migrate off a failing disk while running."
   },
   {
-    "objectID": "day25.html#polling-vs.-interrupts",
-    "href": "day25.html#polling-vs.-interrupts",
+    "objectID": "day26.html#raid-building-blocks",
+    "href": "day26.html#raid-building-blocks",
     "title": "CSC 4553",
-    "section": "Polling vs. interrupts",
-    "text": "Polling vs. interrupts\n\n\nPolling: spin on the status register\nwhile (STATUS == BUSY) ;\nwrite DATA, COMMAND;\nwhile (STATUS == BUSY) ;\n\nLowest latency\nCPU wastes the whole wait: an 8 ms disk read is millions of cycles\n\n\n\n\nInterrupts: issue the request, block the process, run something else\n\nDevice interrupts on completion → handler wakes the process\nOverlaps computation with I/O\nBut each interrupt costs a handler + context switch, and can be slower than a fast device\n\n\n\nRule: poll if the device finishes faster than a context switch, interrupt otherwise. Same trade-off as spin vs. block for locks\n\n\nPolling: at 3 GHz, an 8 ms disk read is ~24 million cycles spent spinning. But polling has the lowest latency: no interrupt delivery, no context switch.\nInterrupts: connect to day 4, where interrupts were how the OS gets control back (timer). Here’s their main purpose: device notification. Flow: process calls read() → driver issues command → process moves running → blocked (day 5 state diagram) → scheduler runs someone else → device raises an interrupt → handler acknowledges the device, marks the process ready. This is what makes multiprogramming pay off.\nInterrupt cost is a few microseconds. A modern NVMe SSD can complete a read in ~10 microseconds, so the overhead is comparable to the I/O itself.\nRule of thumb by device: - Slow, unpredictable (disk, keyboard): interrupts. - Very fast (NVMe, microseconds): polling. Linux supports polled I/O for NVMe (io_uring IOPOLL). - Bursty high rate (network): hybrid. Linux NAPI takes one interrupt, then disables interrupts and polls until the queue is empty.\nLivelock (if asked): a NIC at line rate can raise interrupts so fast the CPU spends all its time in handlers and never processes the packets. Throughput drops to zero at 100% CPU. That’s the motivation for NAPI.\nSpin vs. block parallel: futex (day 13), spin briefly then sleep. Same reasoning.\nPossible exam question: “A device completes requests in 2 microseconds; a context switch costs 5. Polling or interrupts?”"
+    "section": "RAID building blocks",
+    "text": "RAID building blocks\n\nStriping: spread consecutive blocks across disks so they work in parallel\nMirroring: identical copies on multiple disks\n\nRead from either copy, write to all, instant recovery\n\nParity: extra data computed from the rest, enough to rebuild one lost disk\n\nA ⊕ B ⊕ C = P\nDisk A dies: P ⊕ B ⊕ C = A\n\n\n\nEvery RAID level is a combination of these three.\nStriping: block 0 on disk 0, block 1 on disk 1, etc. A large read hits all disks in parallel.\nParity: XOR is its own inverse. Do a quick example on the board with 4-bit values: A=1010, B=0110, C=1100 → P = 0000. Lose B: A ⊕ C ⊕ P = 1010 ⊕ 1100 ⊕ 0000 = 0110. That’s B.\nParity rebuilds a disk known to be missing. It doesn’t by itself tell you which disk returned bad data; drives detect that with per-sector ECC."
   },
   {
-    "objectID": "day25.html#moving-the-data-dma",
-    "href": "day25.html#moving-the-data-dma",
+    "objectID": "day26.html#raid-0-1-and-10",
+    "href": "day26.html#raid-0-1-and-10",
     "title": "CSC 4553",
-    "section": "Moving the data: DMA",
-    "text": "Moving the data: DMA\n\nWithout help, the CPU copies every word to/from the data register (programmed I/O)\nDirect Memory Access: a DMA engine copies between device and RAM on its own\n\nCPU provides: memory address, length, direction\nOne interrupt when the whole transfer is done\n\nEvery modern disk, SSD, NIC, and GPU uses DMA\nWhy can’t the OS swap out a page while a DMA transfer into it is in progress?\n\n\nTwo independent questions: (1) how do I learn the device is done (polling/interrupts), and (2) who moves the bytes (CPU vs. DMA).\nWithout DMA, a 4 KB block means ~1000 loads/stores to a data register. With DMA: CPU writes 3 values and gets one interrupt at the end.\nAnswer to the question: the DMA engine uses physical addresses and doesn’t go through the CPU’s page tables. If the OS evicted that frame mid-transfer and gave it to another process, the device would write into someone else’s memory. So the kernel pins the pages for the duration. Ties back to page replacement (days 18-19).\nIf asked: the IOMMU is the device-side equivalent of the MMU. It translates device addresses through OS-controlled page tables, so a device (or a malicious Thunderbolt peripheral) can only touch memory it’s been granted."
+    "section": "RAID 0, 1, and 10",
+    "text": "RAID 0, 1, and 10\n\n\n\n\nRAID 0 (striping)\nRAID 1 (mirroring)\n\n\n\n\nUsable capacity\nN disks\n1 disk\n\n\nRead speed\nN×\nUp to N×\n\n\nWrite speed\nN×\n1× (slowest disk)\n\n\nFailures tolerated\n0\nN - 1\n\n\n\n\nRAID 0 with 4 disks is ~4x more likely to lose data than one disk. Why?\nRAID 10: stripe across mirrored pairs. Fast, simple rebuilds, 50% capacity\n\n\nRAID 0: the array fails if any disk fails. With 4 disks, roughly 4x the chance of failure in a given period. Performance up, reliability down.\nRAID 1: all N disks hold identical copies (most commonly N = 2). Usable capacity is 1 disk (the smallest), writes must finish on every copy (capped by the slowest disk), and it survives up to N - 1 failures.\nRAID 10 combines them (striping across mirrored pairs): N/2 usable capacity, (N/2)× write speed, up to N× reads, and 1 failure per mirror pair. Go-to choice for databases (no parity math, rebuild only copies one mirror)."
   },
   {
-    "objectID": "day25.html#device-drivers",
-    "href": "day25.html#device-drivers",
+    "objectID": "day26.html#raid-5-and-6",
+    "href": "day26.html#raid-5-and-6",
     "title": "CSC 4553",
-    "section": "Device drivers",
-    "text": "Device drivers\n\nThousands of devices, each with its own register-level protocol\nDevice driver: kernel code that knows one device’s specifics and exposes a standard interface upward\n\nBlock devices (disks, SSDs), character devices (keyboards, /dev/null), network devices\n\nThe rest of the kernel only uses the standard interface: abstraction, again\nDrivers are well over half of the Linux source, and the leading source of kernel bugs\n\nRecall day 4: monolithic vs. microkernel\n\n\n\nThe block layer and file systems don’t care if the device is SATA, NVMe, USB, or a RAM disk. They talk to a block device interface; the driver translates.\nCharacter vs. block: ls -l /dev shows ‘b’ or ‘c’ in the first column. Try ls -l /dev/sda /dev/null /dev/tty if there’s a terminal.\nDrivers (the drivers/ directory) are well over half of the Linux source tree. They’re written by many different vendors, often less tested, and run in kernel mode. Chou et al. (2001) found driver code had error rates several times higher than the rest of the kernel. This is the strongest practical argument for microkernels (drivers in user space), and the main target of Rust in the Linux kernel.\nTerminology to keep straight: the ext4 “file system driver” is not a device driver. The file system knows the on-disk format; the device driver knows only how to move blocks."
+    "section": "RAID 5 and 6",
+    "text": "RAID 5 and 6\n\nRAID 5: striping + parity, with the parity block rotated across all disks\n\nN-1 disks usable; survives one failure\n(RAID 4 used one dedicated parity disk, which became a write bottleneck)\n\nRAID 6: two parity blocks per stripe; survives two failures\n\nMatters as disks grow: rebuilding a 20 TB disk takes a day or more\n\nRebuild: read every surviving disk; a second failure during rebuild loses a RAID 5 array\n\n\nCapacity N-1: much better than mirroring’s N/2 for large N.\nWhy rotate? With RAID 4, every write anywhere must update the single parity disk, so random write throughput is limited to one disk. Rotating parity lets writes to different stripes update parity on different disks in parallel.\nRAID 6: P is XOR, Q is a Reed-Solomon code. Small writes are even worse than RAID 5 (6 I/Os).\nRebuild time: 20 TB at ~200 MB/s is ~28 hours at best, longer while serving traffic. A long window on zero redundancy with RAID 5; even a single unreadable sector on a surviving disk can lose data. That’s the case for RAID 6.\nRAID 2/3 (bit/byte level) are historical; skip unless asked."
   },
   {
-    "objectID": "day25.html#following-a-read",
-    "href": "day25.html#following-a-read",
+    "objectID": "day26.html#the-small-write-problem",
+    "href": "day26.html#the-small-write-problem",
     "title": "CSC 4553",
-    "section": "Following a read()",
-    "text": "Following a read()\n\n\n  application: read(fd, buf, n)\n        |  syscall\n  VFS: fd -&gt; file -&gt; inode\n        |\n  page cache: hit? done!\n        |  miss\n  file system: offset -&gt; block #\n        |\n  block layer: merge, schedule\n        |\n  device driver: program device\n        |  DMA + interrupt\n  device\n\n\n\n\nEvery layer is something we’ve already seen\nPage cache: file data cached in free RAM; most reads never reach the disk\nBlock layer: queues requests, merges adjacent ones, orders them\nOn completion: interrupt → driver → wake the process → copy to buf\n\n\n\nThe “tie it all together” slide. Walk it top to bottom slowly.\n\nread() traps into the kernel (dual-mode, syscalls, day 4).\nVFS: fd indexes the per-process fd table → open file table entry (has the offset) → inode. Three-table model from day 23.\nPage cache: on a warm system most reads stop here with no disk I/O. This is why free -h shows most of RAM as “buff/cache” and why the second run of a program is faster.\nMiss: the file system (e.g., ext4) converts file offset → block number using the inode’s block map / extents (day 22). This layer is the one that understands the on-disk format.\nBlock layer: queue, merge with adjacent requests, apply an I/O scheduler (next section). LVM and software RAID also sit here (day 26).\nDriver programs the device with the LBA and a DMA address.\nProcess blocks. Device DMAs the data into a page cache page and interrupts. Handler marks the request done and wakes the process, which copies from the page cache into the user buffer and returns.\n\nAsk: “Where would it help to fetch blocks before they’re asked for?” (Readahead: the kernel notices sequential access and requests the next blocks early, turning many small reads into one big one. That’s the do-the-math lesson applied.)"
+    "section": "The small write problem",
+    "text": "The small write problem\n\nUpdate one block in a RAID 5 stripe. What I/O happens?\n\nRead old data block\nRead old parity block\nNew parity = old parity ⊕ old data ⊕ new data\nWrite new data, write new parity\n\n4 I/Os for 1 logical write\nLarge writes covering a whole stripe: compute parity directly, no reads\n\n\nWhy not read the whole stripe? You could (read the other N-2 data blocks and recompute), but read-modify-write needs only 2 reads regardless of array width.\nWhy step 3 works: old parity has the old data XORed in. XOR with old data cancels it; XOR with new data adds the new value. Everything else in the stripe is unchanged.\nSo a random-write workload on RAID 5 gets 1/4 the raw I/O throughput. That’s why databases prefer RAID 10.\nIf asked, the write hole: a crash between writing data and writing parity leaves them inconsistent. The same consistency problem as day 24; controllers use battery-backed cache, software RAID uses a journal/bitmap."
   },
   {
-    "objectID": "day25.html#section-1",
-    "href": "day25.html#section-1",
+    "objectID": "day26.html#choosing-a-raid-level",
+    "href": "day26.html#choosing-a-raid-level",
+    "title": "CSC 4553",
+    "section": "Choosing a RAID level",
+    "text": "Choosing a RAID level\n\nWhich would you pick, and why?\n\nA scratch disk for video editing that is backed up nightly\nA database with lots of small random writes\nA 12-disk archive of large files that are rarely rewritten\nA two-disk home server holding family photos\n\n\n\nRAID is not a backup: it faithfully mirrors your rm -rf too\n\n\nScratch disk: RAID 0; speed matters, data is reproducible / backed up. Database: RAID 10; avoids the RAID 5 small-write penalty, fast rebuild. Archive: RAID 6; capacity-efficient, long rebuilds on big disks make double-failure protection worth it, writes are rare and large. Home server: RAID 1; only real option with two disks. And still keep a backup.\nNot a backup: RAID protects against disk failure. It does nothing for deletion, ransomware, software bugs, fire, or theft. 3-2-1 rule: 3 copies, 2 media, 1 offsite."
+  },
+  {
+    "objectID": "day26.html#section-1",
+    "href": "day26.html#section-1",
     "title": "CSC 4553",
     "section": "",
     "text": "What isn’t clear?\nComments? Thoughts?"
   },
   {
-    "objectID": "day25.html#questions-to-consider-2",
-    "href": "day25.html#questions-to-consider-2",
+    "objectID": "day26.html#three-big-ideas",
+    "href": "day26.html#three-big-ideas",
     "title": "CSC 4553",
-    "section": "Questions to consider",
-    "text": "Questions to consider\n\nWhy bother reordering I/O requests rather than serving them in arrival order?\nWhat problem does SSTF solve compared to FCFS, and what new problem does it introduce?\nWhy does Linux often use no scheduler at all for NVMe SSDs?"
+    "section": "Three big ideas",
+    "text": "Three big ideas\n\nVirtualization: give every process the illusion of its own machine\n\nCPU: processes, threads, scheduling, context switches\nMemory: address spaces, paging, TLBs, demand paging\nStorage: files, directories, the VFS, LBAs\n\nConcurrency: correctness when things happen at the same time\n\nRace conditions, locks, semaphores, condition variables, deadlock\n\nPersistence: keep data safe across crashes and failures\n\nFile system layout, journaling, fsync, RAID\n\n\n\nThis framing follows OSTEP’s three easy pieces. If time allows, ask students to name the mechanisms before revealing each bullet.\nEverything this semester answers one of three questions. How do we share one machine among many programs safely? How do we stay correct when things happen at once? How do we keep data across crashes?"
   },
   {
-    "objectID": "day25.html#fcfs-and-sstf",
-    "href": "day25.html#fcfs-and-sstf",
+    "objectID": "day26.html#ideas-that-kept-coming-back",
+    "href": "day26.html#ideas-that-kept-coming-back",
     "title": "CSC 4553",
-    "section": "FCFS and SSTF",
-    "text": "FCFS and SSTF\n\nRequests queue up in the block layer; on an HDD, reorder them to reduce seeks\n\nSame tension as CPU scheduling: throughput vs. fairness\n\nFCFS: serve in arrival order\n\nFair, no starvation, no attempt to minimize seeks\n\nSSTF (shortest seek time first): always serve the request closest to the head\n\nLow average seek time, but starvation: far requests may wait forever\nAnalogous to SJF\n\n\n\nFrame as the I/O analog of CPU scheduling (days 8-9). Only pays off when the queue has more than one request; at queue depth 1, every algorithm is FCFS.\nSSTF ≈ SJF/SRTF: greedily pick the “shortest” job. Great on average, can starve. Disk version: a request at the edge of the disk while new requests keep arriving near the middle. SSTF is greedy, so it isn’t optimal for total movement either."
+    "section": "Ideas that kept coming back",
+    "text": "Ideas that kept coming back\n\nIndirection: page tables, inodes, the VFS, file descriptors, the FTL\nCaching: TLB, page cache, drive cache. Locality makes it work; consistency and durability are the price\nMechanism vs. policy: context switching vs. scheduling, paging vs. replacement\nProtection: dual-mode, address spaces, namespaces, and cgroups\nTrade-offs everywhere: throughput vs. latency vs. fairness, space vs. time, speed vs. safety\n\n\nFor each bullet, ask the class for examples from different units before revealing.\n\nIndirection: page tables (virtual → physical), inodes (file → blocks), fd tables (int → open file), VFS (generic → specific FS), FTL (LBA → flash page), LVM. David Wheeler: “Any problem can be solved by another layer of indirection… except too many layers of indirection.”\nCaching: TLB, page cache, dentry cache, CPU caches, drive caches. Costs consistency (the TLB must be flushed on a context switch, dirty pages must be written back) and durability (fsync).\nMechanism vs. policy: context switch vs. scheduler; page fault handling vs. replacement algorithm; block layer vs. I/O scheduler.\nProtection: dual-mode and privileged instructions, address spaces, file permissions, namespaces/cgroups.\nTrade-offs: there was never a “best” algorithm. SJF vs. RR, LRU vs. clock, RAID 5 vs. 10. The right answer depended on the workload.\n\nGood place to say the final asks students to reason about trade-offs, not just recall definitions, if that’s true for your exam.\nWhere to go next, if time: distributed systems (nodes fail independently), virtual machines (trap-and-emulate builds on dual-mode), security, and reading real code (xv6, OSTEP is free online)."
   },
   {
-    "objectID": "day25.html#scan-family",
-    "href": "day25.html#scan-family",
-    "title": "CSC 4553",
-    "section": "SCAN family",
-    "text": "SCAN family\n\nSCAN (elevator): sweep one direction serving requests, reverse at the end\n\nNo starvation, but requests just behind the head wait almost two sweeps\n\nC-SCAN: sweep one way only, then jump back to the start; more uniform waits\nLOOK / C-LOOK: turn around at the last pending request, not the disk edge\n\n\nSCAN: bounded wait, each request served within about two sweeps.\nUnfairness: middle cylinders get passed twice per round trip, edge cylinders once. C-SCAN fixes that by only serving in one direction; the return trip has no stops.\nLOOK: don’t travel to the edge if there’s nothing there. Usually what people mean by “elevator.”"
-  },
-  {
-    "objectID": "day25.html#disk-scheduling-example",
-    "href": "day25.html#disk-scheduling-example",
-    "title": "CSC 4553",
-    "section": "Disk scheduling example",
-    "text": "Disk scheduling example\n\nDisk has 200 cylinders (0–199); head is at cylinder 50, moving up; pending requests:\n\n82, 170, 43, 140, 24, 16, 190\n\nWhat is the total head movement for FCFS, SSTF, SCAN, and LOOK?\n\n\nFCFS (arrival order: 50→82→170→43→140→24→16→190): 32+88+127+97+116+8+174 = 642\nSSTF (always nearest: 50→43→24→16→82→140→170→190): 7+19+8+66+58+30+20 = 208\nSCAN (sweep up to 199, then back down to 16): (199-50) + (199-16) = 149 + 183 = 332\nLOOK (up to 190, then down to 16): (190-50) + (190-16) = 140 + 174 = 314\nSSTF wins here but would starve 190 if requests kept arriving near 20-80.\nIf short on time: assign FCFS and SSTF in class, leave SCAN/LOOK as practice."
-  },
-  {
-    "objectID": "day25.html#what-linux-actually-does",
-    "href": "day25.html#what-linux-actually-does",
-    "title": "CSC 4553",
-    "section": "What Linux actually does",
-    "text": "What Linux actually does\n\nDrives reorder internally too (NCQ); the OS sees a black box\nPer-device choice in /sys/block/&lt;dev&gt;/queue/scheduler:\n\nmq-deadline: SCAN-like order, but expired requests jump the line. Reads get shorter deadlines than writes: why?\nnone: FCFS\n\nNVMe SSDs usually use none: no seek to save, so reordering costs more than it saves\n\n\nmq-deadline: requests are kept sorted by sector (elevator order) and also in FIFO order with an expiry time (default about 500 ms for reads, 5 s for writes). Normally serve in sorted order; if the oldest request has expired, serve it next. That’s SCAN + aging, the same fix as aging in priority scheduling.\nWhy prefer reads? Reads are usually synchronous: a process is blocked waiting. Writes usually go to the page cache and the process has moved on (day 26, durability).\nOther options if asked: bfq gives each process a fair share of disk time (like CFS for I/O); kyber targets latency.\nNCQ: SATA drives accept up to 32 requests and reorder them internally using true geometry and rotational position, which the OS can’t see.\nNVMe: up to 64K queues, typically one per CPU core, no seek cost. Default scheduler is none.\nDemo if time: cat /sys/block/*/queue/scheduler (brackets show the active one)."
-  },
-  {
-    "objectID": "day25.html#section-2",
-    "href": "day25.html#section-2",
+    "objectID": "day26.html#section-2",
+    "href": "day26.html#section-2",
     "title": "CSC 4553",
     "section": "",
-    "text": "What isn’t clear?\nComments? Thoughts?"
+    "text": "What isn’t clear?\nQuestions about the final?"
   }
 ]
